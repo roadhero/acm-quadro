@@ -1,0 +1,66 @@
+{
+  "fill-specializations" : [
+    {
+      "value" : {
+        "linear-gradient" : [
+          "srgb:0.12941,0.67843,0.67843,1.00000",
+          "srgb:0.00000,0.35294,0.39216,1.00000"
+        ],
+        "orientation" : {
+          "start" : { "x" : 0.28081, "y" : -0.10221 },
+          "stop" : { "x" : 0.71919, "y" : 1.10221 }
+        }
+      }
+    },
+    {
+      "appearance" : "dark",
+      "value" : {
+        "linear-gradient" : [
+          "srgb:0.14902,0.17255,0.18039,1.00000",
+          "srgb:0.05490,0.06667,0.07059,1.00000"
+        ],
+        "orientation" : {
+          "start" : { "x" : 0.28081, "y" : -0.10221 },
+          "stop" : { "x" : 0.71919, "y" : 1.10221 }
+        }
+      }
+    }
+  ],
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "fill-specializations" : [
+            {
+              "appearance" : "dark",
+              "value" : { "solid" : "srgb:0.65490,0.92941,0.92549,1.00000" }
+            }
+          ],
+          "image-name" : "needle.png",
+          "name" : "needle"
+        }
+      ],
+      "shadow" : { "kind" : "neutral", "opacity" : 0.5 },
+      "translucency" : { "enabled" : false, "value" : 0.5 }
+    },
+    {
+      "layers" : [
+        {
+          "fill-specializations" : [
+            {
+              "appearance" : "dark",
+              "value" : { "solid" : "srgb:0.34118,0.83137,0.83137,1.00000" }
+            }
+          ],
+          "image-name" : "ring.png",
+          "name" : "ring"
+        }
+      ],
+      "shadow" : { "kind" : "neutral", "opacity" : 0.5 },
+      "translucency" : { "enabled" : false, "value" : 0.5 }
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : [ "macOS" ]
+  }
+}
