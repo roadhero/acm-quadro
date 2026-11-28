@@ -36,6 +36,10 @@ let package = Package(
             resources: [.copy("Resources")]
         ),
         .target(name: "ACMUI", dependencies: ["QuadroAppCore", "QuadroKit"]),
+        .executableTarget(
+            name: "ACM",
+            dependencies: ["ACMUI", "QuadroAppCore", "QuadroIOKit", "QuadroKit"]
+        ),
     ],
     swiftLanguageModes: [.v6]
 )
