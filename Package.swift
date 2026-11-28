@@ -15,12 +15,18 @@ let package = Package(
             dependencies: ["QuadroKit"],
             linkerSettings: [.linkedFramework("IOKit")]
         ),
-        // Reports as control transfers past the HID driver. The app does not
-        // use it.
+        // Reports as control transfers past the HID driver. Only the bench
+        // tool uses it (`quadro-bench --transport usb`); the app does not.
         .target(
             name: "QuadroUSB",
             dependencies: ["QuadroKit", "QuadroIOKit"],
             linkerSettings: [.linkedFramework("IOKit"), .linkedFramework("IOUSBHost")]
+        ),
+        .target(name: "QuadroBench", dependencies: ["QuadroKit", "QuadroIOKit"]),
+        .executableTarget(
+            name: "quadro-bench",
+            dependencies: ["QuadroBench", "QuadroIOKit", "QuadroKit", "QuadroUSB"],
+            path: "Sources/quadro-bench"
         ),
     ],
     swiftLanguageModes: [.v6]
