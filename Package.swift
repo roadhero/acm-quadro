@@ -7,6 +7,7 @@ let package = Package(
     products: [
         .library(name: "QuadroKit", targets: ["QuadroKit"]),
         .library(name: "QuadroIOKit", targets: ["QuadroIOKit"]),
+        .library(name: "QuadroAppCore", targets: ["QuadroAppCore"]),
     ],
     targets: [
         .target(name: "QuadroKit"),
@@ -27,6 +28,11 @@ let package = Package(
             name: "quadro-bench",
             dependencies: ["QuadroBench", "QuadroIOKit", "QuadroKit", "QuadroUSB"],
             path: "Sources/quadro-bench"
+        ),
+        .target(
+            name: "QuadroAppCore",
+            dependencies: ["QuadroKit"],
+            resources: [.copy("Resources")]
         ),
     ],
     swiftLanguageModes: [.v6]
