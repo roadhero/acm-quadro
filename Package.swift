@@ -8,6 +8,7 @@ let package = Package(
         .library(name: "QuadroKit", targets: ["QuadroKit"]),
         .library(name: "QuadroIOKit", targets: ["QuadroIOKit"]),
         .library(name: "QuadroAppCore", targets: ["QuadroAppCore"]),
+        .library(name: "ACMUI", targets: ["ACMUI"]),
     ],
     targets: [
         .target(name: "QuadroKit"),
@@ -34,6 +35,7 @@ let package = Package(
             dependencies: ["QuadroKit"],
             resources: [.copy("Resources")]
         ),
+        .target(name: "ACMUI", dependencies: ["QuadroAppCore", "QuadroKit"]),
     ],
     swiftLanguageModes: [.v6]
 )
