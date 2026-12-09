@@ -26,6 +26,7 @@ public struct Ladder: Sendable {
   /// them instead of against itself.
   private enum ConfigOffset {
     static let fan1ChartSpeed = 0x19
+    static let stripBrightness = 0x18A
     static let checksum = 959
   }
 
@@ -376,6 +377,272 @@ public struct Ladder: Sendable {
     return .pass
   }
 
+  // MARK: - ladder strip
+
+  /// The config a strip-unsaved step set and did not save, in its run
+  /// folder.
+  public static let configUnsavedFile = "config-unsaved.bin"
+
+  /// How the reason of a strip-unsaved step starts when it could not set
+  /// back what the device held.
+  public static let putBackFailedMarker = "PUT BACK FAILED"
+
+  /// How the reason of a strip-unsaved step starts when it stopped at its
+  /// first set, or at the read after it, and so never set back what the
+  /// device held: the device may hold the set, not saved.
+  public static let notPutBackMarker = "NOT PUT BACK"
+
+  /// Changes the strip's brightness, one byte, saves it, and checks that
+  /// the stored config differs in that byte only. Whether the strip then
+  /// looks brighter or dimmer is for the person at it to note.
+  public func strip(brightness: Int = LadderStep.stripBrightness) async throws -> Verdict {
+    let before: DeviceSnapshot
+    do {
+      before = try await session.read()
+    } catch {
+      return Self.verdict(for: error)
+    }
+    try await note(before)
+
+    var config = before.config.decode()
+    var lighting = before.config.decodeLighting()
+    let held = lighting.strip.brightness
+    guard held != brightness else {
+      return .inconclusive(Self.brightnessAlreadyStored(brightness))
+    }
+    lighting.strip.brightness = brightness
+    config.lighting = lighting
+
+    let earlier = await transport.events.count
+    let after: DeviceSnapshot
+    do {
+      after = try await recording { () async throws(SessionError) in
+        try await session.write(config)
+      }
+    } catch {
+      return Self.verdict(for: error)
+    }
+    // The session reads the device again before it writes and sends nothing
+    // when it finds the value there already. A step that sent no set has
+    // shown nothing about a write.
+    let sent = await transport.events.dropFirst(earlier).contains { $0.name == "set" }
+    guard sent else {
+      return .inconclusive(
+        "nothing was sent: the device held brightness \(brightness) by the time of the write, "
+          + "though not when this step first read it. Run the step again")
+    }
+    await transport.mark("verified")
+    do {
+      try run.write(Self.configAfterFile, after.config.bytes)
+    } catch {
+      // What this run did to the device stands.
+      run.log(
+        "\(Self.verifiedWrite); \(Self.configAfterFile) could not be written: "
+          + error.localizedDescription)
+    }
+    await sampleAfterVerifiedWrite()
+
+    let stored = after.config.bytes[ConfigOffset.stripBrightness]
+    guard Int(stored) == brightness else {
+      return .fail("byte 0x18a is \(Bench.hex(stored)), not \(brightness)")
+    }
+    let expected: Set<Int> = [
+      ConfigOffset.stripBrightness, ConfigOffset.checksum, ConfigOffset.checksum + 1,
+    ]
+    let stray = after.config.bytes.indices.filter {
+      after.config.bytes[$0] != before.config.bytes[$0] && !expected.contains($0)
+    }
+    guard stray.isEmpty else {
+      let offsets = stray.map { Bench.hex($0) }.joined(separator: " ")
+      return .fail("bytes other than the strip's brightness and the checksum changed: \(offsets)")
+    }
+    run.log(
+      "the strip's brightness is stored as \(brightness); it was \(held). "
+        + "LOOK AT THE STRIP and note what it shows")
+    return .pass
+  }
+
+  private static func brightnessAlreadyStored(_ brightness: Int) -> String {
+    "the strip's brightness is already \(brightness); nothing was sent. "
+      + "Give another value with --brightness"
+  }
+
+  /// How a strip-unsaved step went between its set and the set back.
+  private enum Unsaved {
+    /// The device held the set and the operator said whether the strip
+    /// changed.
+    case answered
+    case interrupted
+    /// The question was put and no answer came, or one came only after the
+    /// step was interrupted.
+    case unanswered(interrupted: Bool)
+    /// The read after the set was not the bytes that were set.
+    case notTaken(String)
+  }
+
+  /// Finds out whether the LEDs change at a set or only at the save: sets
+  /// the config with another strip brightness, reads it back, has `ask` put
+  /// the question to the person at the strip, then sets back the config
+  /// read at the start and reads that back. No save is sent, so the device
+  /// stores throughout what it stored before.
+  ///
+  /// The two sets go past the session, which always saves; they go through
+  /// the transport that keeps sets apart. What the device held is kept in
+  /// the run folder's `original` before the first set. A set that fails,
+  /// or a read after a set that fails, ends the step with nothing more
+  /// sent. Whatever else happens after the first set, an interruption
+  /// too, the config read at the start is set back.
+  ///
+  /// `ask` returns `nil` when no answer came. No answer, and an answer that
+  /// arrives after the step's task was cancelled, are not taken as "did not
+  /// change": the step is then inconclusive and nothing is put on record
+  /// about the strip.
+  public func stripUnsaved(
+    brightness: Int = LadderStep.stripBrightness, ask: (String) -> Bool?
+  ) async throws -> Verdict {
+    let before: DeviceSnapshot
+    do {
+      before = try await session.read()
+    } catch {
+      return Self.verdict(for: error)
+    }
+    try await note(before)
+
+    var lighting = before.config.decodeLighting()
+    let held = lighting.strip.brightness
+    guard held != brightness else {
+      return .inconclusive(Self.brightnessAlreadyStored(brightness))
+    }
+    lighting.strip.brightness = brightness
+    var changed = before.config
+    var config = changed.decode()
+    config.lighting = lighting
+    do {
+      try changed.apply(config)
+    } catch {
+      return .fail("the config does not fit its fields: \(error); nothing was sent")
+    }
+    let original = before.config.bytes
+    let kept = try keepOriginal(before)
+    try run.write(Self.configUnsavedFile, changed.bytes)
+    run.log(
+      "strip-unsaved: one set of the config with the strip's brightness at \(brightness) "
+        + "(the device holds \(held)), then one set of the config read at the start; no save")
+
+    let name = "brightness \(brightness)"
+    let nothingSaved =
+      "nothing was saved, so the device should come back with what it stored after a power "
+      + "cycle. The config read at the start is in \(kept.path): "
+      + "quadro-bench ladder restore --from \(Bench.shellQuoted(kept.path)) "
+      + "writes it back and saves it"
+    do {
+      try await device.setFeatureReport(changed.bytes)
+    } catch {
+      // A set that threw may have reached the device all the same.
+      return .fail(
+        "\(Self.notPutBackMarker): the set of \(name) failed: \(error); stopped, "
+          + "nothing more was sent. "
+          + "The device may hold \(name), not saved; \(nothingSaved)")
+    }
+
+    var outcome = Unsaved.interrupted
+    do {
+      let reply = try await device.getFeatureReport(id: Report.config, length: original.count)
+      if reply == changed.bytes {
+        await transport.mark("read-back")
+        if try await sampleUnsaved() {
+          let changedOnStrip = ask(
+            "The config with strip \(name) is set and not saved; the device stored \(held). "
+              + "Did the strip change? Type y if it did, anything else if it did not:")
+          if Task.isCancelled {
+            outcome = .unanswered(interrupted: true)
+          } else if let changedOnStrip {
+            run.log(
+              "the operator says the strip "
+                + (changedOnStrip ? "changed" : "did not change")
+                + " while the set was not saved")
+            outcome = .answered
+          } else {
+            outcome = .unanswered(interrupted: false)
+          }
+        }
+      } else if reply == original {
+        outcome = .notTaken(
+          "the device ignored the set of \(name): the read after it equals the state before")
+      } else {
+        outcome = .notTaken(
+          "the read after the set of \(name) is not what was sent, "
+            + (Self.difference(changed.bytes, reply, ("sent", "read back")) ?? "in no byte"))
+      }
+    } catch is CancellationError {
+      // The set back below runs all the same.
+    } catch {
+      return .fail(
+        "\(Self.notPutBackMarker): the read after the set of \(name) failed: \(error); "
+          + "stopped, nothing more was sent. "
+          + "The device may hold \(name), not saved; \(nothingSaved)")
+    }
+
+    // Its own task, so that a Ctrl-C that stopped the step does not also
+    // stop the set back.
+    let failure = await Task { await setBack(original, after: name) }.value
+    if let failure {
+      return .fail("\(Self.putBackFailedMarker): \(failure); \(nothingSaved)")
+    }
+    let putBack = "the config read at the start was set back and read back; nothing was saved"
+    switch outcome {
+    case .answered:
+      run.log("no save was sent: the device stores what it stored before")
+      return .pass
+    case .interrupted:
+      return .inconclusive("interrupted before the operator was asked; \(putBack)")
+    case .unanswered(let interrupted):
+      return .inconclusive(
+        (interrupted
+          ? "interrupted before the question about the strip was answered"
+          : "the question about the strip was not answered") + "; \(putBack)")
+    case .notTaken(let finding):
+      return .fail("\(finding); \(putBack)")
+    }
+  }
+
+  /// The few samples a strip-unsaved step takes while the device holds the
+  /// set. Sampling that stops is a note in the log; only an interruption
+  /// ends the wait for the operator, and then the answer is `false`.
+  private func sampleUnsaved() async throws -> Bool {
+    do {
+      _ = try await sample(Self.fewSamples, event: "unsaved")
+    } catch is CancellationError {
+      return false
+    } catch {
+      run.log("sampling while the set was not saved stopped: \(error)")
+    }
+    return true
+  }
+
+  /// Sets `original` and reads it back, with no save. Returns what went
+  /// wrong and what the device then holds, or `nil`.
+  private func setBack(_ original: [UInt8], after name: String) async -> String? {
+    let what = "the set of the config read at the start"
+    do {
+      try await device.setFeatureReport(original)
+    } catch {
+      return "\(what) failed: \(error); stopped, nothing more was sent. "
+        + "The device holds \(name), not saved"
+    }
+    do {
+      let reply = try await device.getFeatureReport(id: Report.config, length: original.count)
+      if let difference = Self.difference(original, reply, ("sent", "read back")) {
+        return "the read after \(what) is not what was sent, \(difference). "
+          + "What the device holds is not known"
+      }
+    } catch {
+      return "the read after \(what) failed: \(error). What the device holds is not known"
+    }
+    await transport.mark("put-back")
+    return nil
+  }
+
   // MARK: - ladder persist
 
   /// Checks that the chart speed `ladder chart` wrote is still there after
@@ -624,21 +891,29 @@ public struct Ladder: Sendable {
   }
 
   /// What the reaction test had written when it stopped, going by the sets
-  /// and saves that reached the device. To be asked before the restore,
+  /// and saves the device answered. A set that was begun and not answered
+  /// may have reached it: then this does not say that nothing was sent. To be asked before the restore,
   /// whose sets and saves come after.
   private func written(_ started: [StartedPoint]) async -> String {
     let events = await transport.events
     var presets: [String] = []
+    var unconfirmed: [String] = []
     for (index, point) in started.enumerated() {
       let end = index + 1 < started.count ? started[index + 1].firstEvent : events.count
       let own = events[point.firstEvent..<end]
-      guard own.contains(where: { $0.name == "set" }) else { continue }
-      let saved = own.contains { $0.name == "save" }
-      presets.append(
-        "the \(point.target.power / 100) % preset was written "
-          + (saved ? "and saved" : "but not saved"))
+      let preset = "the \(point.target.power / 100) % preset"
+      if own.contains(where: { $0.name == "set" }) {
+        let saved = own.contains { $0.name == "save" }
+        presets.append("\(preset) was written " + (saved ? "and saved" : "but not saved"))
+      } else if own.contains(where: { $0.name == RecordingTransport.unansweredSet }) {
+        // Begun and not answered: it may have reached the device.
+        unconfirmed.append("the set of \(preset) was not confirmed")
+      }
     }
-    return presets.isEmpty ? "nothing was sent" : presets.joined(separator: ", ")
+    if presets.isEmpty {
+      return unconfirmed.isEmpty ? "nothing was sent" : "no set was confirmed"
+    }
+    return (presets + unconfirmed).joined(separator: ", ")
   }
 
   /// Writes the preset of `target` for fan 1 and samples the point.
@@ -746,8 +1021,10 @@ public struct Ladder: Sendable {
 
   /// The restore of `putBack`. One that could not read the device has sent
   /// nothing and is tried again after a pause, `restoreAttempts` times in
-  /// all: a single bad read must not leave the fan on the preset. Any other
-  /// failure is final. Returns what went wrong, or `nil`.
+  /// all: a single bad read must not leave the fan on the preset. A device
+  /// that is disconnected is not tried again: its transport does not come
+  /// back, and the restore has to be started anew once it is connected.
+  /// Any other failure is final. Returns what went wrong, or `nil`.
   private func restoreRetrying(_ original: Backup, keptIn folder: URL) async -> String? {
     var attempt = 1
     while true {
@@ -764,6 +1041,12 @@ public struct Ladder: Sendable {
       let cause: String
       let failure: String
       switch failed {
+      case .readFailed(TransportError.disconnected):
+        // Every further attempt meets the same transport, which is of a
+        // device that has gone.
+        return "the device is disconnected and was not put back. Trying again does not help "
+          + "after an unplug: connect it and run "
+          + "quadro-bench ladder restore --from \(Bench.shellQuoted(folder.path))"
       case .readFailed(let error):
         cause = "\(error)"
         failure = Self.notWritten(error, files: folder)
@@ -925,6 +1208,8 @@ public struct Ladder: Sendable {
   private func sampleAfterVerifiedWrite() async {
     do {
       _ = try await sample(Self.fewSamples, event: "after")
+    } catch is CancellationError {
+      run.log("\(Self.verifiedWrite); sampling after it was interrupted")
     } catch {
       run.log("\(Self.verifiedWrite); sampling after it stopped: \(error)")
     }
@@ -1035,6 +1320,16 @@ public struct Ladder: Sendable {
       return "the backup could not be stored: \(cause); \(sent)"
     case .notRecorded(let cause, let stage, _):
       return "the \(stage) write could not be put on record as unsaved: \(cause); \(sent)"
+    case .writeFailed(is CancellationError, let stage, let backup):
+      // A Ctrl-C in the wait between the set and its save.
+      let stopped = "interrupted; the \(stage) was set but not saved"
+      return namingBackup ? "\(stopped); the state before is backup \(backup.id)" : stopped
+    case .readBackFailed(is CancellationError, let stage, let afterSave, let backup):
+      // A Ctrl-C in the settle before a read-back.
+      let stopped =
+        "interrupted; the \(stage) was set "
+        + (afterSave ? "and saved, but not read back" : "but not saved")
+      return namingBackup ? "\(stopped); the state before is backup \(backup.id)" : stopped
     case .writeFailed(let cause, let stage, let backup):
       let failed = "the \(stage) write failed: \(cause)"
       return namingBackup ? "\(failed); the state before is backup \(backup.id)" : failed

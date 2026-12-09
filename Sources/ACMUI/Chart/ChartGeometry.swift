@@ -95,7 +95,7 @@ public struct ChartGeometry: Equatable, Sendable {
 
   /// Point 0 at 0 %: the output stays 0 % until the sensor first passes the
   /// startup temperature.
-  private static func isLatched(_ curve: Curve) -> Bool { curve.outputs.first == 0 }
+  static func isLatched(_ curve: Curve) -> Bool { curve.outputs.first == 0 }
 
   private var pointCount: Int { min(curve.temperatures.count, curve.outputs.count) }
 

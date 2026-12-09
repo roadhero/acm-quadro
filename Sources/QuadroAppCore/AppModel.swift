@@ -133,13 +133,18 @@ public enum ForgetRefusal: Equatable, Sendable {
       }
       let model: DeviceModel
       if let known = device(serial: attached.id) {
-        guard !known.isAttached else { continue }
+        if known.isAttached {
+          guard known.attachment != attached.attachment else { continue }
+          // Gone and back between two lists: the transport the model has
+          // is of the device that went.
+          known.detach()
+        }
         model = known
       } else {
         model = DeviceModel(serial: attached.id, environment: environment, backups: backups)
         devices.append(model)
       }
-      let connection = model.connect(attached.transport)
+      let connection = model.connect(attached.transport, attachment: attached.attachment)
       reads.addTask { await model.completeAttach(connection) }
     }
     for model in devices where model.isAttached && !serials.contains(model.id) {
@@ -160,7 +165,7 @@ public enum ForgetRefusal: Equatable, Sendable {
 
   /// What standard error is told of a serial listed more than once.
   static func repeatedSerialNotice(_ serial: String) -> String {
-    "ACM: more than one connected device reports the serial \(serial). "
+    "ACM: more than one connected device gives the serial \(serial). "
       + "Only the first listed is shown and used; nothing is sent to the others."
   }
 }

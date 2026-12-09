@@ -17,20 +17,24 @@ enum CurveCardModel {
   /// With minimum above maximum the fan-power axis has no numbers to show.
   static let scalingUndefined = "Scaling is shown once minimum is at or below maximum."
 
-  /// The lines under the source picker and the startup field, which stand
-  /// in one row and have no room for captions of their own.
+  /// The lines under the startup field, which stands in the card's
+  /// toolbar and has no room for a caption of its own.
   ///
-  /// An issue of the source and an issue of the startup temperature are
-  /// each said. With neither, the line is the startup temperature's own,
-  /// the manual's sentence. A range with minimum above maximum adds why the
-  /// fan-power axis is empty, last, where the axis begins.
+  /// The line is the startup temperature's: its issue, or else its own, the
+  /// manual's sentence. A range with minimum above maximum adds why the
+  /// fan-power axis is empty, last, where the axis begins. The source has
+  /// its row above the card, under the mode picker, and says its own there.
+  ///
+  /// While the chart prints the startup sentence itself, over the
+  /// temperatures below the startup temperature (`chartSaysStartup`: the
+  /// curve starts at 0 %), the card does not print it a second time. An
+  /// issue of the startup temperature is said either way.
   static func captions(
-    source: FieldPresentation, startup: FieldPresentation, setup: FanSetup?
+    startup: FieldPresentation, setup: FanSetup?, chartSaysStartup: Bool = false
   ) -> [CurveCardCaption] {
-    var lines = [source, startup].filter { $0.tone != .neutral && !$0.caption.isEmpty }
-      .map { CurveCardCaption(text: $0.caption, tone: $0.tone) }
-    if lines.isEmpty, !startup.caption.isEmpty {
-      lines.append(CurveCardCaption(text: startup.caption, tone: .neutral))
+    var lines: [CurveCardCaption] = []
+    if !startup.caption.isEmpty, startup.tone != .neutral || !chartSaysStartup {
+      lines.append(CurveCardCaption(text: startup.caption, tone: startup.tone))
     }
     if let setup, setup.minPower > setup.maxPower {
       lines.append(CurveCardCaption(text: scalingUndefined, tone: .neutral))
@@ -42,8 +46,8 @@ enum CurveCardModel {
   enum Answer: Equatable, Sendable {
     /// The chart takes the keyboard.
     case chart
-    /// The source picker or the startup field, which answer to their own
-    /// field; the card clears the request once they have seen it.
+    /// The startup field, which answers to its own field; the card
+    /// clears the request once it has seen it.
     case control
   }
 
@@ -52,7 +56,7 @@ enum CurveCardModel {
   static func answer(to target: FocusTarget?, fan: Int) -> Answer? {
     switch target {
     case .chart: .chart
-    case .field(.fan(fan, .source)), .field(.fan(fan, .startupTemperature)): .control
+    case .field(.fan(fan, .startupTemperature)): .control
     default: nil
     }
   }
@@ -80,7 +84,7 @@ enum CurveCardModel {
   }
 }
 
-/// The curve editor: chart, table, source and startup temperature.
+/// The curve editor: chart, table and startup temperature.
 struct CurveCard: View {
   private let fan: Int
   private let device: DeviceModel
@@ -182,13 +186,6 @@ struct CurveCard: View {
         AutoSetupPopover(fan: fan, device: device, preview: $preview)
       }
       Spacer(minLength: Metrics.gap)
-      DraftPicker(
-        .fan(fan, .source), device: device, label: FieldLabels.label(.fan(fan, .source)),
-        hint: TargetForm.sourceHint,
-        options: SourceOptions.options(
-          in: content, live: device.live, isAttached: device.isAttached,
-          liveIsStale: device.liveIsStale, locale: locale),
-        style: .inline)
       DraftField(
         .fan(fan, .startupTemperature), device: device, label: CurveCardModel.startupLabel,
         hint: SetupHints.startup(fan: fan, in: content, locale: locale), style: .inline)
@@ -211,11 +208,11 @@ struct CurveCard: View {
 
   private func captions(_ content: DraftContent) -> some View {
     let lines = CurveCardModel.captions(
-      source: presentation(.fan(fan, .source), hint: ""),
       startup: presentation(
         .fan(fan, .startupTemperature),
         hint: SetupHints.startup(fan: fan, in: content, locale: locale)),
-      setup: content.config.fans[fan].setup)
+      setup: content.config.fans[fan].setup,
+      chartSaysStartup: ChartGeometry.isLatched(content.config.fans[fan].controller.curve))
     return VStack(alignment: .trailing, spacing: 0) {
       ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
         Text(verbatim: line.text)

@@ -187,7 +187,7 @@ public actor QuadroSession {
   private let verifyBeforeSave: Bool
   private let sleep: @Sendable (Duration) async throws -> Void
   private let now: @Sendable () -> Date
-  private let recordUnsaved: (@Sendable (Set<WriteStage>) throws -> Void)?
+  private let recordUnsaved: (@Sendable (Set<WriteStage>, Backup) throws -> Void)?
   /// The actor is reentrant at every `await`, so isolation alone does not
   /// keep two write sequences apart.
   private var busy = false
@@ -227,8 +227,9 @@ public actor QuadroSession {
   /// session set without a confirmed save (its `unsavedReports`): they are
   /// sent and saved again even when they equal what the device holds.
   /// `recordingUnsaved` is called on the session's actor immediately before
-  /// each set, with every report that will be unsaved once the set is out,
-  /// so that the caller can put them on record where they outlive it. When
+  /// each set, with every report that will be unsaved once the set is out
+  /// and the backup the call took before it, which is in the store, so
+  /// that the caller can put both on record where they outlive it. When
   /// it throws, the report is not set and the call fails with
   /// `.notRecorded`. It is synchronous and holds up the write while it runs.
   public init(
@@ -241,7 +242,7 @@ public actor QuadroSession {
     sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
     now: @escaping @Sendable () -> Date = Date.init,
     resuming unsaved: Set<WriteStage> = [],
-    recordingUnsaved: (@Sendable (Set<WriteStage>) throws -> Void)? = nil
+    recordingUnsaved: (@Sendable (Set<WriteStage>, Backup) throws -> Void)? = nil
   ) {
     self.transport = transport
     self.backups = backups
@@ -306,7 +307,10 @@ public actor QuadroSession {
     let current = try await load()
     try check(current, holds: expecting)
 
-    let blocks = Rules.check(config, status: current.status).filter { $0.severity == .block }
+    // With the config just read: a lighting record the write does not
+    // change never blocks it.
+    let context = RuleContext(status: current.status, device: current.config.decode())
+    let blocks = Rules.check(config, context: context).filter { $0.severity == .block }
     guard blocks.isEmpty else { throw .blocked(blocks) }
 
     // Patched onto the blob just read, so every unmapped byte is kept.
@@ -504,7 +508,7 @@ public actor QuadroSession {
     unsaved.insert(stage)
     do {
       // On record before the set: no set whose trace a crash could lose.
-      try recordUnsaved?(unsaved)
+      try recordUnsaved?(unsaved, backup)
     } catch {
       if !wasUnsaved { unsaved.remove(stage) }
       throw .notRecorded(error, stage: stage, backup: backup)

@@ -61,7 +61,7 @@ import SwiftUI
       }
     }
     .windowStyle(.hiddenTitleBar)
-    .defaultSize(width: 1180, height: 780)
+    .defaultSize(RootView.defaultSize)
     .windowResizability(.contentMinSize)
     .commands { ACMCommands(root: root) }
   }
@@ -71,8 +71,12 @@ import SwiftUI
     _ timing: WriteTimingOverrides = WriteTimingOverrides(), marksDemo: Bool = false,
     exchangeLog: URL? = nil, isHardware: Bool = false
   ) -> AppRoot {
-    let environment = AppEnvironment.live(
+    var environment = AppEnvironment.live(
       directories: directories, readOnly: readOnly, timing: timing)
+    // A real device sends a status report about every second: readings
+    // that are not renewed for a few of those are not shown as current.
+    // The demo device sends one only when something changes.
+    if isHardware { environment.readingsStaleAfter = AppEnvironment.defaultReadingsStaleAfter }
     let root = AppRoot(
       model: AppModel(provider: provider, environment: environment),
       environment: .live(

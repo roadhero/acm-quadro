@@ -158,7 +158,7 @@ struct StoreProblem: Equatable, Identifiable {
   }
 
   nonisolated static let notSaved = "The label was not saved"
-  nonisolated static let longest = 64
+  nonisolated static let longest = DeviceLabels.longestLabel
   nonisolated static let tooLong =
     "The label was not saved: a label can have at most \(longest) characters."
 

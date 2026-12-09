@@ -134,7 +134,7 @@ public enum Prediction {
     case .noSource:
       "After write: no source sensor chosen"
     case .blocked:
-      "After write: — (your changes have a problem)"
+      "After write: — (fix the blocked values first)"
     case .notPredicted:
       nil
     }
@@ -173,7 +173,7 @@ public enum Prediction {
   static func percent(_ raw: Int, _ locale: Locale) -> String {
     let text = Wording(locale: locale).value(raw, of: percentField)
     return raw > 0 && text == Wording(locale: locale).value(0, of: percentField)
-      ? "under 1 %" : text
+      ? "under 1\u{00A0}%" : text
   }
 
   /// A percentage with every digit the device stores: "47.32 %".

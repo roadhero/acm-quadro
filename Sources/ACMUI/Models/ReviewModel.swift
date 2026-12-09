@@ -205,6 +205,11 @@ public struct ReviewModel: Equatable, Sendable {
     }
   }
 
+  static let returnsBeforeTheFailedWrite =
+    "This returns the device to what it had before the write that failed."
+  static let returnsBeforeTheUnsavedWrite =
+    "This returns the device to what it had before the write whose save was not confirmed."
+
   /// What a write again sends, as its review names it: "settings", "names"
   /// or "settings and names". It sends a report that is on record as sent
   /// without a confirmed save, and one in which the draft differs from the
@@ -309,7 +314,10 @@ public struct ReviewModel: Equatable, Sendable {
       }
     case .automaticRestore:
       if let noValuesDiffer { sentences.append(noValuesDiffer) }
-      sentences.append("This returns the device to what it had before the write that failed.")
+      // After a relaunch nothing is known to have failed: the backup is
+      // the one the record names, of a write whose save was not confirmed.
+      sentences.append(
+        facts.backupOnRecordDate == nil ? returnsBeforeTheFailedWrite : returnsBeforeTheUnsavedWrite)
       sentences.append(replacesAll)
       sentences.append("Unwritten changes are kept.")
     }
@@ -328,12 +336,12 @@ public struct ReviewModel: Equatable, Sendable {
     live: StatusReport?, locale: Locale, deviceHoldsBackup: Bool, finishesARestore: Bool,
     passes: Int
   ) -> String? {
-    guard facts.isAttached else { return "The device is disconnected. Connect it to continue." }
+    guard facts.isAttached else { return DeviceStateCopy.notConnected + " Connect it to continue." }
     switch facts.state {
-    case .offline: return "The device is disconnected. Connect it to continue."
+    case .offline: return DeviceStateCopy.notConnected + " Connect it to continue."
     case .connecting: return "The device is being read."
     case .unreadable: return "The device could not be read."
-    case .writing: return "A write is running."
+    case .writing: return DeviceStateCopy.beingWritten
     case .inSync, .draftPending, .verifyFailed, .writeIncomplete: break
     }
     switch kind {
@@ -359,7 +367,7 @@ public struct ReviewModel: Equatable, Sendable {
         deviceHoldsBackup && !confirmation.discardsDraft && facts.unsavedReports.isEmpty
       return nothingChanges ? alreadyHeld : nil
     case .automaticRestore:
-      guard facts.hasAutomaticBackup else {
+      guard facts.hasAutomaticBackup || facts.backupOnRecordDate != nil else {
         return "The backup taken before the write is no longer available."
       }
       return deviceHoldsBackup && facts.unsavedReports.isEmpty ? alreadyHeld : nil

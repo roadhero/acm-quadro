@@ -30,6 +30,16 @@ struct DeviceTable<Transport: AnyObject> {
     var transport: Transport
     /// `nil` while the serial is still being read from a status report.
     var serial: String?
+    /// This stay of the device: made when it was matched.
+    var attachment = AttachmentID()
+  }
+
+  /// A device as it is listed.
+  struct Listed {
+    var serial: String
+    var locationID: Int
+    var transport: Transport
+    var attachment: AttachmentID
   }
 
   private var entries: [io_service_t: Entry] = [:]
@@ -73,11 +83,24 @@ struct DeviceTable<Transport: AnyObject> {
   }
 
   /// The devices whose serial is known, ordered by serial, then by port.
-  var listed: [(serial: String, locationID: Int, transport: Transport)] {
+  var listed: [Listed] {
     entries.values
       .compactMap { entry in
-        entry.serial.map { (serial: $0, locationID: entry.locationID, transport: entry.transport) }
+        entry.serial.map {
+          Listed(
+            serial: $0, locationID: entry.locationID, transport: entry.transport,
+            attachment: entry.attachment)
+        }
       }
       .sorted { ($0.serial, $0.locationID) < ($1.serial, $1.locationID) }
+  }
+
+  /// The listed devices as a provider publishes them, in the order of
+  /// `listed`, each with the attachment it was matched with: the same in
+  /// every list for as long as the device stays.
+  func attached() -> [AttachedDevice] where Transport: QuadroTransport {
+    listed.map {
+      AttachedDevice(id: $0.serial, transport: $0.transport, attachment: $0.attachment)
+    }
   }
 }

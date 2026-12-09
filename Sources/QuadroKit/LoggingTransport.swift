@@ -223,6 +223,8 @@ public actor LoggingDeviceProvider: QuadroDeviceProvider {
       ?? ExchangeLog(
         directory: directory.appendingPathComponent(folder, isDirectory: true), now: now)
     logs[folder] = log
-    return AttachedDevice(id: device.id, transport: LoggingTransport(device.transport, log: log))
+    return AttachedDevice(
+      id: device.id, transport: LoggingTransport(device.transport, log: log),
+      attachment: device.attachment)
   }
 }

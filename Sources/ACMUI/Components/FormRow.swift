@@ -104,21 +104,38 @@ extension View {
   /// not asked, since a request it cannot take lands on the next text
   /// field instead, and the keyboard stays where it was. The page brings
   /// the control into view and clears the request either way.
-  func takesPendingFocus(for field: FieldID) -> some View {
-    modifier(PendingFocus(field: field))
+  ///
+  /// `isEditable` is whether the control takes input now. One that does
+  /// not is not asked either: it cannot take the keyboard, and a request
+  /// it cannot take is passed on to the next field.
+  func takesPendingFocus(for field: FieldID, isEditable: Bool = true) -> some View {
+    modifier(PendingFocus(field: field, isEditable: isEditable))
   }
 }
 
-private struct PendingFocus: ViewModifier {
+struct PendingFocus: ViewModifier {
   let field: FieldID
+  var isEditable = true
   @Environment(AppRoot.self) private var root
+  @Environment(\.isEnabled) private var isEnabled
   @FocusState private var isFocused: Bool
+
+  /// Whether a control that is no text field is asked to take the
+  /// keyboard: only where the keyboard reaches such controls, and only
+  /// one that takes input now.
+  nonisolated static func asks(keyboardNavigation: Bool, takesInput: Bool) -> Bool {
+    keyboardNavigation && takesInput
+  }
 
   func body(content: Content) -> some View {
     content
       .focused($isFocused)
       .onChange(of: root.window.pendingFocus, initial: true) { _, target in
-        if target == .field(field), root.environment.isFullKeyboardAccessEnabled() {
+        if target == .field(field),
+          Self.asks(
+            keyboardNavigation: root.environment.isFullKeyboardAccessEnabled(),
+            takesInput: isEditable && isEnabled)
+        {
           isFocused = true
         }
       }

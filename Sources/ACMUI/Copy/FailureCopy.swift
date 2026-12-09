@@ -38,7 +38,7 @@ public enum FailureCopy {
       return .nothingSent(reason(for: refusal))
     case .cancelled:
       // Cancelled before anything was sent, or it would have failed.
-      return nothingSent.map(route(for:)) ?? .nothingSent("cancelled")
+      return nothingSent.map(route(for:)) ?? .nothingSent(cancelled)
     case .failed:
       if let nothingSent { return route(for: nothingSent) }
       guard let failure else { return .writeFailed(serial: serial) }
@@ -70,6 +70,9 @@ public enum FailureCopy {
   ///   `failure.backup`, and which of the reports that were sent it holds
   ///   as they were sent. The failure's own facts are older than that read.
   ///   Without a `reread` nothing is said of what the device holds.
+  /// - `leadsToTheDraftsReview`, for `.crossUnit` only: the question is
+  ///   asked before the review of a draft that holds the other unit's
+  ///   settings with edits, so its changes are written and not discarded.
   /// - `restoreStillToWrite`, for `.reconnected` after a restore that
   ///   failed: the reports in which the device, as it was just read, is
   ///   not yet what the backup being restored holds, while what is to be
@@ -97,14 +100,15 @@ public enum FailureCopy {
   public static func alert(
     for route: AlertRoute, failure: WriteFailure?, plan: WritePlan?, facts: DeviceFacts,
     restoresAutomaticBackup: Bool = false, deviceEqualsBackupNow: Bool? = nil,
-    reread: Reread? = nil, restoreStillToWrite: Set<WriteStage>? = nil, locale: Locale,
-    timeZone: TimeZone
+    reread: Reread? = nil, restoreStillToWrite: Set<WriteStage>? = nil,
+    leadsToTheDraftsReview: Bool = false, locale: Locale, timeZone: TimeZone
   ) -> AlertText {
     var alert = text(
       for: route, failure: failure, plan: plan, facts: facts,
       restoresAutomaticBackup: restoresAutomaticBackup,
       deviceEqualsBackupNow: deviceEqualsBackupNow, reread: reread,
-      restoreStillToWrite: restoreStillToWrite, locale: locale, timeZone: timeZone)
+      restoreStillToWrite: restoreStillToWrite, leadsToTheDraftsReview: leadsToTheDraftsReview,
+      locale: locale, timeZone: timeZone)
     if facts.listedDevices > 1, isAboutOneDevice(route) {
       alert.title = "\(name(of: facts)): \(alert.title)"
     }
@@ -138,13 +142,15 @@ public enum FailureCopy {
   private static func text(
     for route: AlertRoute, failure: WriteFailure?, plan: WritePlan?, facts: DeviceFacts,
     restoresAutomaticBackup: Bool, deviceEqualsBackupNow: Bool?, reread: Reread?,
-    restoreStillToWrite: Set<WriteStage>?, locale: Locale, timeZone: TimeZone
+    restoreStillToWrite: Set<WriteStage>?, leadsToTheDraftsReview: Bool, locale: Locale,
+    timeZone: TimeZone
   ) -> AlertText {
     let context = Context(
       failure: failure, plan: plan, facts: facts,
       restoresAutomaticBackup: restoresAutomaticBackup,
       deviceEqualsBackupNow: deviceEqualsBackupNow, reread: reread,
-      restoreStillToWrite: restoreStillToWrite, locale: locale, timeZone: timeZone)
+      restoreStillToWrite: restoreStillToWrite, leadsToTheDraftsReview: leadsToTheDraftsReview,
+      locale: locale, timeZone: timeZone)
     switch route {
     case .verifyFailed, .disconnected, .writeFailed:
       return context.failed(route)
@@ -220,6 +226,17 @@ public enum FailureCopy {
   }
 
   /// A reason as a sentence of its own: closed, and begun with a capital.
+  /// What to do about a device that stopped answering.
+  static let reconnectAdvice = "Disconnect it and connect it again."
+
+  /// Whether the alert about a failure of `kind` quotes the model's reason.
+  static func quotesItsReason(_ kind: WriteFailure.Kind) -> Bool {
+    switch kind {
+    case .readBackFailed, .sendFailed, .notSent: true
+    case .mismatch, .disconnected: false
+    }
+  }
+
   static func sentence(_ reason: String) -> String {
     let closed = reason.hasSuffix(".") ? reason : reason + "."
     return closed.prefix(1).uppercased() + closed.dropFirst()
@@ -332,8 +349,11 @@ public enum FailureCopy {
   /// The sentence of `claim` about the settings or the names; `nil` for
   /// `.nothing`. `isRestore`: the backup was taken before a restore, not
   /// before a write.
+  /// Without `givesAdvice`, for an alert whose reason has just said what to
+  /// do about a device that stopped answering: the advice is said once.
   static func sentence(
-    of claim: DeviceClaim, isNames: Bool, isRestore: Bool, restoresAutomaticBackup: Bool
+    of claim: DeviceClaim, isNames: Bool, isRestore: Bool, restoresAutomaticBackup: Bool,
+    givesAdvice: Bool = true
   ) -> String? {
     let what = isNames ? "names" : "settings"
     let origin = isRestore ? "restore" : "write"
@@ -355,7 +375,7 @@ public enum FailureCopy {
       return "The device could not be read after the failure, so what it has now is not known."
     case .callDidNotReturn:
       return "The device has not answered a request, so what it has now is not known."
-        + " Disconnect it and connect it again."
+        + (givesAdvice ? " \(reconnectAdvice)" : "")
     case .holdsNeitherUnsaved:
       let neither: String
       if restoresAutomaticBackup {
@@ -621,10 +641,16 @@ public enum FailureCopy {
 
   // MARK: - Private
 
+  /// The reason a route carries for a call that was cancelled before
+  /// anything was sent: made here from the model's kind, and read by
+  /// `didNotStart`.
+  static let cancelled = "cancelled"
+
   private static func route(for reason: NothingSentReason) -> AlertRoute {
     switch reason {
     case .backupFailed(let text): .backupFailed(text)
     case .other(let text): .nothingSent(text)
+    case .cancelled: .nothingSent(cancelled)
     }
   }
 
@@ -651,6 +677,11 @@ private struct Context {
   var deviceEqualsBackupNow: Bool?
   var reread: FailureCopy.Reread?
   var restoreStillToWrite: Set<WriteStage>?
+  /// The question about another unit's backup is asked before the review
+  /// of the draft, which holds that backup's settings with the person's
+  /// edits: continuing leads to a write of those edits, not to a restore
+  /// that discards them.
+  var leadsToTheDraftsReview = false
   var locale: Locale
   var timeZone: TimeZone
 
@@ -677,10 +708,10 @@ private struct Context {
   /// system's are sentences ("The file couldn’t be saved…") and stand on
   /// their own. Either way there is one full stop.
   /// Why nothing was sent. A write that was cancelled is said as that, and
-  /// not as a reason behind a colon.
+  /// not as a reason behind a colon. One cancelled between its passes sent
+  /// its settings and is a failure (`namesNotSent`), not this.
   func didNotStart(_ reason: String) -> String {
-    if reason == "cancelled" { return "The \(job) was cancelled before it started." }
-    if reason.hasPrefix("cancelled after ") { return "The \(job) was \(reason)." }
+    if reason == FailureCopy.cancelled { return "The \(job) was cancelled before it started." }
     return because("The \(job) did not start", reason)
   }
 
@@ -714,7 +745,10 @@ private struct Context {
     FailureCopy.sentence(
       of: FailureCopy.claim(for: failure, unsaved: facts.unsavedReports),
       isNames: failure.report == .names, isRestore: isRestore && !restoresAutomaticBackup,
-      restoresAutomaticBackup: restoresAutomaticBackup)
+      restoresAutomaticBackup: restoresAutomaticBackup,
+      // The reason of a call that did not return ends with the advice, and
+      // these alerts quote the reason.
+      givesAdvice: !(failure.callDidNotReturn && FailureCopy.quotesItsReason(failure.kind)))
   }
 
   /// What it says of the settings when it is the names pass that failed.
@@ -939,14 +973,18 @@ private struct Context {
   }
 
   /// The names pass ended at its read or its backup, after the settings
-  /// pass stored its report. The model does not read the device then.
+  /// pass stored its report. The model does not read the device then. A
+  /// write that was cancelled there is said as that, from the model's fact
+  /// and not from its message.
   private func namesNotSent(_ failure: WriteFailure) -> AlertText {
     AlertText(
       title: "The \(job) did not finish",
       paragraphs: [
-        because(
-          "The names were not written: the \(job) stopped"
-            + " \(during(failure.lastStep, "names"))", failure.message),
+        failure.wasCancelled
+          ? "The \(job) was cancelled before the names were written."
+          : because(
+            "The names were not written: the \(job) stopped"
+              + " \(during(failure.lastStep, "names"))", failure.message),
         (FailureCopy.sentence(
           of: .earlierSettingsSaved, isNames: false, isRestore: isRestore,
           restoresAutomaticBackup: restoresAutomaticBackup) ?? "")
@@ -1150,7 +1188,12 @@ private struct Context {
         "It takes \(ReviewModel.duration(passes: plan.passes.count, of: facts, namesPauses: false))."
       )
     }
-    if confirmation.discardsDraft, facts.changeCount > 0 {
+    if leadsToTheDraftsReview, facts.changeCount > 0 {
+      // The review that follows is the draft's, and writes them.
+      second.append(
+        "Your \(ReviewModel.unwrittenChanges(facts.changeCount))"
+          + " \(facts.changeCount == 1 ? "is" : "are") written with the backup’s settings.")
+    } else if confirmation.discardsDraft, facts.changeCount > 0 {
       second.append(
         "Your \(ReviewModel.unwrittenChanges(facts.changeCount)) will be discarded.")
     }

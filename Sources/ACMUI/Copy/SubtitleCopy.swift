@@ -24,7 +24,8 @@ public enum SubtitleCopy {
     var parts: [String] = []
     switch device.state {
     case .connecting:
-      return "Reading the QUADRO…"
+      // Read before: its page is on show, and this is a second read.
+      return device.hasSettings ? DeviceStateCopy.readingAgainSubtitle : "Reading the QUADRO…"
     case .unreadable:
       return "Device could not be read"
     case .writing:
@@ -39,6 +40,8 @@ public enum SubtitleCopy {
       if device.changeCount > 0 { parts.append("changes kept") }
       if device.saveNotConfirmed { parts.append(saveNotConfirmed) }
     case .inSync, .draftPending, .verifyFailed, .writeIncomplete:
+      // Read Again, or the read before a review: its settings stay on show.
+      if device.isReadingAgain { return DeviceStateCopy.readingAgainSubtitle }
       if let changes = changes(device.changeCount) { parts.append(changes) }
       if device.saveNotConfirmed {
         parts.append(saveNotConfirmed)

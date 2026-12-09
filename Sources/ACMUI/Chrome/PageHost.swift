@@ -34,12 +34,21 @@ struct PageHostModel: Equatable {
   /// That the devices are simulated, above everything the window can show
   /// below its header; `nil` on hardware.
   var demoBanner: String? = nil
+  /// While a serial is listed more than once: which, and what the app
+  /// does about it (`WayOutCopy.repeatedSerial`).
+  var repeatedSerialBanner: String? = nil
   /// That devices are read and sent nothing, above everything the window
   /// can show below its header; `nil` unless the app was started read-only.
   var readOnlyBanner: String? = nil
   /// Why the buttons of the save row cannot be pressed: the app was
   /// started read-only. `nil` while they can.
-  var saveActionsRefusal: String? { readOnlyBanner }
+  /// And while the device is read again with its page on show, the reason
+  /// the header's Write has: no review opens until the read has ended.
+  var saveActionsRefusal: String? {
+    readOnlyBanner ?? (isReadAgain ? DeviceStateCopy.tag(DeviceStateCopy.beingReadAgain) : nil)
+  }
+  /// The device is being read again with its page on show.
+  var isReadAgain = false
 
   /// `page` is the one the window shows and `device` its device;
   /// `hasContent` is whether its draft holds settings and `isLocked`
@@ -48,7 +57,7 @@ struct PageHostModel: Equatable {
   /// started read-only (`AppModel.isReadOnly`).
   static func make(
     page: Page?, device: DeviceFacts?, hasContent: Bool, isLocked: Bool, isSimulated: Bool = false,
-    isReadOnly: Bool = false, locale: Locale = .autoupdatingCurrent,
+    isReadOnly: Bool = false, repeatedSerials: [String] = [], locale: Locale = .autoupdatingCurrent,
     timeZone: TimeZone = .autoupdatingCurrent
   ) -> PageHostModel {
     var model = content(
@@ -57,10 +66,15 @@ struct PageHostModel: Equatable {
     // Whatever stands below it: a page, a device being read, one that could
     // not be read, or no device at all.
     model.demoBanner = isSimulated ? DemoCopy.banner : nil
+    model.repeatedSerialBanner =
+      repeatedSerials.isEmpty ? nil : WayOutCopy.repeatedSerial(repeatedSerials)
     // Of the launch, so also with no device listed, and of the device
     // whatever state it is in: read, being read, away or unreadable.
     model.readOnlyBanner =
       isReadOnly || device?.isReadOnly == true ? ReadOnlyCopy.banner : nil
+    if case .page = model.content {
+      model.isReadAgain = device?.state == .connecting || device?.isReadingAgain == true
+    }
     return model
   }
 
@@ -135,12 +149,14 @@ struct PageHost: View {
     let model = PageHostModel.make(
       page: page, device: facts, hasContent: device?.draft.content != nil,
       isLocked: device?.draft.isLocked ?? false, isSimulated: root.environment.isSimulated,
-      isReadOnly: root.model.isReadOnly, locale: locale,
+      isReadOnly: root.model.isReadOnly,
+      repeatedSerials: root.model.serialsListedMoreThanOnce, locale: locale,
       timeZone: root.environment.timeZone)
     switch model.content {
     case .empty(let empty):
       VStack(spacing: 0) {
         if model.demoBanner != nil || model.readOnlyBanner != nil || model.banner != nil
+          || model.repeatedSerialBanner != nil
           || model.saveNotConfirmed != nil
         {
           VStack(spacing: Metrics.stickyRowGap) {
@@ -185,6 +201,7 @@ struct PageHost: View {
     switch page {
     case .fan(let fan): FanPage(fan: fan, device: device)
     case .sensors: SensorsPage(device: device)
+    case .lighting: LightingPage(device: device)
     case .device: DevicePage(device: device)
     }
   }
@@ -200,6 +217,9 @@ struct PageHost: View {
     }
     if let readOnly = model.readOnlyBanner {
       Banner(tone: .neutral, text: readOnly)
+    }
+    if let repeated = model.repeatedSerialBanner {
+      Banner(text: repeated)
     }
     if let banner = model.banner {
       Banner(text: banner)

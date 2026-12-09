@@ -12,7 +12,7 @@ enum SetupHints {
   static let notUsedInPreset = "Not used in Power preset."
   static let scalingNotObservedInTarget =
     "Scaling to this range is not yet observed in Target temperature mode."
-  static let holdMinimum = "Intended to keep minimum power when the controller asks for 0 %."
+  static let holdMinimum = "Intended to keep minimum power when the controller asks for 0\u{00A0}%."
   /// That a preset never uses the fallback is not observed either.
   static let fallbackInPreset = "Not expected to be used in Power preset, which reads no sensor."
   /// The use of the fallback is not established: "expected".
@@ -20,7 +20,8 @@ enum SetupHints {
   /// What start boost does to a fan has not been observed.
   static let startBoost = "Intended to give brief full power when starting from a stop."
   /// Nor that the chart speed leaves the fan alone.
-  static let chartSpeed = "Scale for speed charts only. Not expected to affect the fan."
+  static let chartSpeed =
+    "Scales the vendor’s speed charts. Not expected to affect the fan."
 
   /// The hint of a setup field of `fan`, by the fan's mode in `content`.
   /// Empty for a field that is not one of the setup's.

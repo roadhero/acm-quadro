@@ -15,7 +15,7 @@ struct BackupAvailability: Equatable {
   static let notConnected =
     "Connect the QUADRO and wait for it to be read before restoring a backup."
   static let unreadable = "The device could not be read."
-  static let writing = "The device is being written."
+  static let writing = DeviceStateCopy.beingWritten
 
   /// `hasFile` is whether the marked backup lies on disk. Restoring needs
   /// a device that is attached, read and not being written. Revealing,
@@ -153,6 +153,9 @@ struct BackupAvailability: Equatable {
   /// was imported, or the one sentence of what kept it from being imported.
   nonisolated static func importNotice(_ result: Result<Backup, BackupImportError>) -> PageNotice {
     switch result {
+    // A file of settings alone names no unit: whose the backup became.
+    case .success(let backup) where backup.identityIsOfTheImportingDevice:
+      .info(WayOutCopy.importedSettingsOnly(serial: backup.serial, firmware: backup.firmware))
     case .success: .info(imported)
     case .failure(let error): .refused(sentence(for: error))
     }
@@ -169,7 +172,10 @@ struct BackupAvailability: Equatable {
     switch result {
     case .success(let backup):
       let date = ReviewModel.dateAndTime(backup.date, locale: locale, timeZone: timeZone)
-      return .info("Imported the backup from \(date). Nothing was written to the device.")
+      let whose =
+        backup.identityIsOfTheImportingDevice
+        ? " " + WayOutCopy.rawImport(serial: backup.serial, firmware: backup.firmware) : ""
+      return .info("Imported the backup from \(date). Nothing was written to the device." + whose)
     case .failure(let error):
       return .info(sentence(for: error))
     }

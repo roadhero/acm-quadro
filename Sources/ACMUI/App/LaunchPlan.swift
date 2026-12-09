@@ -82,7 +82,7 @@ public enum LaunchPlan: Equatable, Sendable {
       "ACM: “--hardware” and “--hardware-read-only” must each be the only argument, but for"
         + " “--settle-ms N” and “--retry-pause-ms N” after “--hardware”."
     case .pauseTooShort(let flag):
-      "ACM: “\(flag)” is under \(LaunchOptions.leastPause) ms; that needs"
+      "ACM: “\(flag)” is under \(LaunchOptions.leastPause)\u{00A0}ms; that needs"
         + " “\(LaunchOptions.shortPausesFlag)” as well."
     }
   }

@@ -17,6 +17,22 @@ public enum CanStopReason: Equatable, Sendable {
   case leaderCanStop(fan: Int)
 }
 
+/// What is wrong with a zone's run of LEDs.
+public enum LEDRangeFault: Equatable, Sendable {
+  /// The zone has a count of 0.
+  case noLEDs
+  /// The zone starts or ends past the last LED the output drives.
+  case pastLastLED
+}
+
+/// What of a zone's record has no name here.
+public enum LightNameFault: Equatable, Sendable {
+  /// Its effect: an unknown code, or one a computer has to feed.
+  case effect
+  /// Its source, while its effect has a name.
+  case source
+}
+
 /// Something `Rules.check` has to say about a config: a block (must not be
 /// written) or a warning (writable, but the person should know).
 public struct Finding: Equatable, Sendable {
@@ -51,13 +67,37 @@ public struct Finding: Equatable, Sendable {
     /// A mode or source with no named meaning, left in place.
     case unknownValue(field: String)
 
+    // Lighting. The zone is the finding's `zone`. Blocks are raised only
+    // for a record the write changes.
+    /// A zone in use that has no LEDs, or starts or ends past the last LED.
+    case ledRangeOutsideLimit(LEDRangeFault)
+    /// An effect with limits between its steps, parts or colours whose
+    /// limits in use do not rise.
+    case lightLimitsNotRising
+    /// A record with an effect or a source that has no name here, which
+    /// the device does not hold as it is.
+    case lightNotEditable(LightNameFault)
+    /// The fault of `ledRangeOutsideLimit` on a record the write does not
+    /// change.
+    case ledRangeOutsideLimitHeld(LEDRangeFault)
+    /// A zone in use that shows on no LED: the zones `by`, 0-based, cover
+    /// every one of its LEDs.
+    case zoneCovered(by: [Int])
+    /// An effect that shows a sensor's value, or a curve switched to
+    /// follow the source, with no source chosen.
+    case lightSourceMissing
+    /// Raised only when a status report is supplied.
+    case lightSourceNotConnected(sensor: Int)
+
     public var severity: Severity {
       switch self {
       case .percentOutOfRange, .minAboveMax, .curveTemperaturesDecrease, .followsItself,
-        .followsAFollower, .sourceRequired:
+        .followsAFollower, .sourceRequired, .ledRangeOutsideLimit, .lightLimitsNotRising,
+        .lightNotEditable:
         .block
       case .willNotRun, .canStop, .sourceNotConnected, .outsideUsualRange,
-        .outsidePlausibleRange, .unknownValue:
+        .outsidePlausibleRange, .unknownValue, .ledRangeOutsideLimitHeld, .zoneCovered,
+        .lightSourceMissing, .lightSourceNotConnected:
         .warning
       }
     }
@@ -65,6 +105,8 @@ public struct Finding: Equatable, Sendable {
 
   /// The fan the finding is about, 0-based; `nil` for a device-wide field.
   public var fan: Int?
+  /// The lighting zone the finding is about, 0-based; `nil` for any other.
+  public var zone: Int?
   public var code: Code
 
   /// Always the code's severity, so the two cannot disagree.
@@ -73,6 +115,27 @@ public struct Finding: Equatable, Sendable {
   public init(fan: Int?, code: Code) {
     self.fan = fan
     self.code = code
+  }
+
+  public init(zone: Int, code: Code) {
+    self.zone = zone
+    self.code = code
+  }
+}
+
+/// What `Rules.check` judges a config against, beside the config itself.
+public struct RuleContext: Sendable {
+  /// The device's last status report. Sensor connection is judged only
+  /// with one.
+  public var status: StatusReport?
+  /// The config the device holds. A lighting record that equals the
+  /// device's is not changed by a write and never blocks one; with no
+  /// device config every record counts as changed.
+  public var device: QuadroConfig?
+
+  public init(status: StatusReport? = nil, device: QuadroConfig? = nil) {
+    self.status = status
+    self.device = device
   }
 }
 
@@ -107,8 +170,18 @@ public enum Rules {
   /// declares them, then the other warnings. Sensor connection is judged
   /// only when `status` is given.
   public static func check(_ config: QuadroConfig, status: StatusReport? = nil) -> [Finding] {
+    check(config, context: RuleContext(status: status))
+  }
+
+  /// The findings of `check(_:status:)`, then those of the lighting, by
+  /// zone: within a zone its blocks, then its warnings. A config without
+  /// lighting has none of those.
+  public static func check(_ config: QuadroConfig, context: RuleContext) -> [Finding] {
+    let lighting = config.lighting.map {
+      lightingFindings($0, device: context.device?.lighting, status: context.status)
+    }
     let config = namingUnknownValues(in: config)
-    let temperatures = status?.temperatures
+    let temperatures = context.status?.temperatures
     var findings: [Finding] = []
     for fan in config.fans.indices {
       let codes = codes(fan: fan, in: config, temperatures: temperatures)
@@ -120,7 +193,7 @@ public enum Rules {
       findings.append(
         Finding(fan: nil, code: .outsideUsualRange(field: "sensorOffsets[\(sensor)]")))
     }
-    return findings
+    return findings + (lighting ?? [])
   }
 
   // MARK: - Private
@@ -270,6 +343,11 @@ public enum Rules {
   /// Why `controller` can drive a fan with this setup at 0 %, in the order
   /// `CanStopReason` declares them; never `.leaderCanStop`. For a follower
   /// the controller is its leader's.
+  ///
+  /// The rule is exactly 0 %. An output, a preset, a minimum or a fallback
+  /// just above it, 0.01 %, draws no warning: at what power a fan stops
+  /// turning is a matter of the fan, and it is not known for any. A
+  /// threshold here would be a guess.
   private static func canStopReasons(
     _ setup: FanSetup, _ controller: Controller
   ) -> [CanStopReason] {

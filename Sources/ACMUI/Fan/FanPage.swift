@@ -21,8 +21,9 @@ enum FanPageFocus {
   /// - A setting, or a place in the curve editor, that the mode does not
   ///   show: the mode picker, which is what brings it back.
   /// - In Curve mode a place in the curve editor, the chart, a cell of the
-  ///   table, the source and the startup temperature: the card, which
-  ///   answers it.
+  ///   table and the startup temperature: the card, which answers it. The
+  ///   source has its row above the card, in Curve mode as in Target
+  ///   Temperature mode.
   /// - `nil`, a request the page leaves alone: one for another page, for
   ///   the name in the header, and in Curve mode the field of a curve
   ///   point, which the table asks for whenever a cell takes the keyboard.
@@ -48,7 +49,7 @@ enum FanPageFocus {
       case .targetTemperature, .p, .i, .d, .resetTime, .hysteresis:
         return segment == .targetTemperature ? field : .mode
       case .source:
-        return segment == .targetTemperature ? field : inCurveCard
+        return segment == .targetTemperature || segment == .curve ? field : .mode
       case .startupTemperature:
         return inCurveCard
       case .curveTemperature, .curveOutput:
@@ -100,7 +101,14 @@ struct FanPage: View {
                   facts: DeviceFacts(device, in: root), locale: locale,
                   timeZone: root.environment.timeZone))
             }
-            ModePicker(fan: fan, device: device)
+            // The mode and, in the two modes that read a sensor, which one:
+            // one row under the other, in the same place in both.
+            VStack(alignment: .leading, spacing: 0) {
+              ModePicker(fan: fan, device: device)
+              if segment == .curve || segment == .targetTemperature {
+                SourceRow(fan: fan, device: device)
+              }
+            }
             if segment == .curve {
               CurveCard(fan: fan, device: device)
                 .id(FanPageFocus.Anchor.curveCard)

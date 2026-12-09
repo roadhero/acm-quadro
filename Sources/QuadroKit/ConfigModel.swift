@@ -158,10 +158,14 @@ public struct FanChannel: Equatable, Sendable {
 public struct QuadroConfig: Equatable, Sendable {
   public var sensorOffsets: [Int]  // 4, signed ×0.01 °C
   public var fans: [FanChannel]  // 4
+  /// The strip and its eight records. `nil` leaves the lighting bytes of a
+  /// report as they are when the config is applied to it.
+  public var lighting: Lighting?
 
-  public init(sensorOffsets: [Int], fans: [FanChannel]) {
+  public init(sensorOffsets: [Int], fans: [FanChannel], lighting: Lighting? = nil) {
     self.sensorOffsets = sensorOffsets
     self.fans = fans
+    self.lighting = lighting
   }
 
   /// Gives each follower its leader's hold-minimum, start boost, minimum

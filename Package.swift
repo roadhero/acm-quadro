@@ -35,7 +35,10 @@ let package = Package(
             dependencies: ["QuadroKit"],
             resources: [.copy("Resources")]
         ),
-        .target(name: "ACMUI", dependencies: ["QuadroAppCore", "QuadroKit"]),
+        // What a lighting setup would look like on the strip: an imitation
+        // for the eye, kept out of the kit.
+        .target(name: "LightingPreview", dependencies: ["QuadroKit"]),
+        .target(name: "ACMUI", dependencies: ["LightingPreview", "QuadroAppCore", "QuadroKit"]),
         .executableTarget(
             name: "ACM",
             dependencies: ["ACMUI", "QuadroAppCore", "QuadroIOKit", "QuadroKit"]

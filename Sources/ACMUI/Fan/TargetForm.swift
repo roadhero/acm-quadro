@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import QuadroAppCore
 import QuadroKit
@@ -22,27 +23,57 @@ enum SourceOptions {
     let none = DraftPicker.Option(
       value: .source(ControllerSource.none), title: FieldLabels.source(.none))
     let sensors = content.config.sensorOffsets.indices.map { sensor in
-      var title = FieldLabels.sensor(sensor)
-      if case .text(let name) = content.value(of: .sensorName(sensor)), !name.isEmpty {
-        title += " — \(name)"
-      }
+      var name = ""
+      if case .text(let text) = content.value(of: .sensorName(sensor)) { name = text }
+      var reading: String?
       if let renewed, renewed.temperatures.indices.contains(sensor) {
-        if let temperature = renewed.temperatures[sensor] {
-          title += " · \(shown(temperature, locale: locale))"
-        } else {
-          title += " · Not connected"
-        }
+        reading = renewed.temperatures[sensor].map { shown($0, locale: locale) } ?? "Not connected"
       }
-      return DraftPicker.Option(value: .source(.sensor(sensor)), title: title)
+      return DraftPicker.Option(
+        value: .source(.sensor(sensor)),
+        title: title(sensor: FieldLabels.sensor(sensor), name: name, reading: reading))
     }
     return [none] + sensors
+  }
+
+  /// The room a title has in the picker's button at its widest: the
+  /// button's width less its arrows and its insets.
+  static let titleRoom = Metrics.pickerMaxWidth - 44
+
+  /// How wide the button draws `title`.
+  static func drawnWidth(_ title: String) -> CGFloat {
+    (title as NSString).size(
+      withAttributes: [.font: NSFont.menuFont(ofSize: NSFont.systemFontSize)]
+    ).width.rounded(.up)
+  }
+
+  /// "Sensor 1 — Water in · 32.7 °C". A title too wide for the button is
+  /// cut at its end by the system, which takes the reading first: the name
+  /// is shortened instead, "Sensor 1 — Radiator outl… · 32.7 °C", by as
+  /// much as it takes. `width` says how wide a title is drawn.
+  static func title(
+    sensor: String, name: String, reading: String?, room: CGFloat = titleRoom,
+    width: (String) -> CGFloat = drawnWidth
+  ) -> String {
+    func composed(_ name: String) -> String {
+      sensor + (name.isEmpty ? "" : " — \(name)") + (reading.map { " · \($0)" } ?? "")
+    }
+    let whole = composed(name)
+    guard !name.isEmpty, width(whole) > room else { return whole }
+    // The longest beginning of the name that fits, and at least its
+    // first character, so that the sensor still has a name.
+    for kept in stride(from: name.count - 1, through: 1, by: -1) {
+      let cut = composed(name.prefix(kept).trimmingCharacters(in: .whitespaces) + "…")
+      if width(cut) <= room || kept == 1 { return cut }
+    }
+    return whole
   }
 
   /// "32.7 °C": a reading to one decimal, with the one minus sign of shown
   /// text, U+2212, where the format writes a hyphen.
   private static func shown(_ raw: Int, locale: Locale) -> String {
     let number = ReadingFormat.temperature(raw, locale: locale)
-    return ShownNumber.signed(number) + " °C"
+    return ShownNumber.with(ShownNumber.signed(number), "°C")
   }
 }
 
@@ -139,11 +170,39 @@ enum SpeedPicker {
   }
 }
 
+/// The row that says which sensor a fan's controller reads, directly under
+/// the mode picker in Target Temperature mode and in Curve mode: one row
+/// for both, so that the two say and do the same.
+struct SourceRow: View {
+  static let hint = "The sensor this controller reads."
+
+  let fan: Int
+  let device: DeviceModel
+  @Environment(\.locale) private var locale
+
+  /// The entries of the row's menu for `device` as it is now: with its
+  /// readings only while it is attached and they are renewed.
+  @MainActor static func options(
+    of device: DeviceModel, content: DraftContent, locale: Locale
+  ) -> [DraftPicker.Option] {
+    SourceOptions.options(
+      in: content, live: device.live, isAttached: device.isAttached,
+      liveIsStale: device.liveIsStale, locale: locale)
+  }
+
+  var body: some View {
+    if let content = device.draft.content {
+      DraftPicker(
+        .fan(fan, .source), device: device, label: FieldLabels.label(.fan(fan, .source)),
+        hint: Self.hint, options: Self.options(of: device, content: content, locale: locale))
+    }
+  }
+}
+
 /// The settings of Target Temperature mode. It shows no prediction: what
 /// the device's controller will ask for cannot be computed from the draft.
 struct TargetForm: View {
   static let groupTitle = "Target temperature"
-  static let sourceHint = "The sensor this controller reads."
   /// That the controller does so has not been observed: "intended".
   static let targetHint = "The controller is intended to keep the sensor at this temperature."
 
@@ -164,12 +223,6 @@ struct TargetForm: View {
       let choice = SpeedPicker.selection(
         for: content.config.fans[fan].controller, isPinnedUserDefined: isPinnedUserDefined)
       FormGroup(Self.groupTitle) {
-        DraftPicker(
-          .fan(fan, .source), device: device, label: FieldLabels.label(.fan(fan, .source)),
-          hint: Self.sourceHint,
-          options: SourceOptions.options(
-            in: content, live: device.live, isAttached: device.isAttached,
-            liveIsStale: device.liveIsStale, locale: locale))
         DraftField(
           .fan(fan, .targetTemperature), device: device,
           label: FieldLabels.label(.fan(fan, .targetTemperature)), hint: Self.targetHint)

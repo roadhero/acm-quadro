@@ -92,7 +92,12 @@ private func run(_ command: Command, _ options: Options) async -> Verdict {
       return again.transport
     },
     lastIOReturn: { await current.lastIOReturn() })
-  return await Bench.execute(command, options: options, context: context)
+  // No line, as when standard input is closed, is no answer.
+  var asking = context
+  asking.answer = {
+    readLine().map { $0.trimmingCharacters(in: .whitespaces).lowercased() == "y" }
+  }
+  return await Bench.execute(command, options: options, context: asking)
 }
 
 let invocation: Invocation

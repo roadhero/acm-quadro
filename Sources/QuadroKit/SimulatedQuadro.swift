@@ -37,12 +37,20 @@ public actor SimulatedQuadro: QuadroTransport {
     case wedgeOnSet(within: Duration)
   }
 
+  /// Which stored lighting the LEDs show: a device's LEDs may change only
+  /// when a set is saved, or already at the set.
+  public enum LightsFollow: Sendable, Equatable { case theSave, theSet }
+
   /// What a `refuseReads(count:after:)` counts from.
   public enum Trigger: Sendable, Equatable { case set, save }
 
-  /// One read, set or save that reached the simulator, answered or not.
+  /// One call that reached the simulator, answered or not: every read,
+  /// set and output report, also one made while the device is gone and
+  /// one it has no answer for.
   public struct Event: Sendable, Equatable {
-    /// As in `log`: "get 0x03", "set 0x08", "save".
+    /// As in `log`: "get 0x03", "set 0x08", "save". An output report that
+    /// is not the save is "output", and a read of a report the device
+    /// does not have is "get 0x" and its ID.
     public var name: String
     /// The simulator's clock when it arrived.
     public var at: Duration
@@ -69,6 +77,10 @@ public actor SimulatedQuadro: QuadroTransport {
   private static let controllerStride = 8
   private static let notConnected: Int16 = 0x7FFF
   private static let fullOutput = 10000
+  /// The strip's readings in a status report of a device at rest: level,
+  /// level scale, scale and state.
+  private static let stripAtRest = StripReading(
+    level: 5000, levelScale: 10000, scale: 255, state: 0)
   /// A payload byte of the config report, damaged by `corruptNextConfigRead`.
   private static let corruptedOffset = 3
 
@@ -79,6 +91,7 @@ public actor SimulatedQuadro: QuadroTransport {
 
   private let serial: (UInt16, UInt16)
   private let firmware: UInt16
+  private let lightsFollow: LightsFollow
   private var powerCycles: UInt32 = 134
   /// What each sensor measures, before the configured offset; `nil` is unplugged.
   private var temperatures: [Int?] = [3269, nil, nil, nil]
@@ -121,7 +134,8 @@ public actor SimulatedQuadro: QuadroTransport {
   /// `config` and `names` must be valid reports, and `serial` two numbers
   /// of at most 65535 joined by a hyphen.
   public init(
-    config: [UInt8], names: [UInt8], serial: String = "01234-56789", firmware: Int = 1034
+    config: [UInt8], names: [UInt8], serial: String = "01234-56789", firmware: Int = 1034,
+    lightsFollow: LightsFollow = .theSave
   ) {
     guard let config = try? ConfigBlob(validating: config) else {
       preconditionFailure("the simulated config is not a valid report 0x03")
@@ -143,6 +157,7 @@ public actor SimulatedQuadro: QuadroTransport {
     self.savedNames = names
     self.serial = (halves[0], halves[1])
     self.firmware = firmware
+    self.lightsFollow = lightsFollow
   }
 
   // MARK: - Test controls
@@ -187,6 +202,15 @@ public actor SimulatedQuadro: QuadroTransport {
 
   public func clearLog() {
     log = []
+  }
+
+  /// The stored lighting the LEDs would show now: that of the saved config,
+  /// or of the live one, as `lightsFollow` says. Nothing is drawn.
+  public var shownLighting: Lighting {
+    switch lightsFollow {
+    case .theSave: savedConfig.decodeLighting()
+    case .theSet: liveConfig.decodeLighting()
+    }
   }
 
   /// The simulator's clock: time since it was made, moved only by
@@ -245,12 +269,19 @@ public actor SimulatedQuadro: QuadroTransport {
   // MARK: - QuadroTransport
 
   public func getFeatureReport(id: UInt8, length: Int) throws -> [UInt8] {
-    try checkConnected()
+    let name =
+      switch id {
+      case Report.config: "get 0x03"
+      case Report.names: "get 0x08"
+      default: "get 0x" + String(id, radix: 16, uppercase: true)
+      }
+    try checkConnected(for: name)
     guard length > 0 else {
+      events.append(Event(name: name, at: elapsed, answered: false))
       throw TransportError.rejected("bad length")
     }
-    let name = id == Report.names ? "get 0x08" : "get 0x03"
     guard id == Report.config || id == Report.names else {
+      events.append(Event(name: name, at: elapsed, answered: false))
       throw TransportError.rejected("unknown report ID")
     }
     if isRefusingReads() {
@@ -280,8 +311,8 @@ public actor SimulatedQuadro: QuadroTransport {
   }
 
   public func setFeatureReport(_ bytes: [UInt8]) async throws {
-    try checkConnected()
     let name = bytes.first == Report.names ? "set 0x08" : "set 0x03"
+    try checkConnected(for: name)
     do {
       try arrive(setOrSave: name)
       if failNextSet {
@@ -309,8 +340,11 @@ public actor SimulatedQuadro: QuadroTransport {
   }
 
   public func setOutputReport(_ bytes: [UInt8]) throws {
-    try checkConnected()
+    // Other bytes than the save are on record under a name of their own.
+    let name = bytes == Report.save ? "save" : "output"
+    try checkConnected(for: name)
     guard bytes == Report.save else {
+      events.append(Event(name: name, at: elapsed, answered: false))
       throw TransportError.rejected("unknown output report")
     }
     do {
@@ -405,8 +439,12 @@ public actor SimulatedQuadro: QuadroTransport {
 
   // MARK: - Connection and streams
 
-  private func checkConnected() throws {
-    if isDisconnected { throw TransportError.disconnected }
+  /// A call named `name` made while the device is gone is on record as
+  /// not answered, and throws.
+  private func checkConnected(for name: String) throws {
+    guard isDisconnected else { return }
+    events.append(Event(name: name, at: elapsed, answered: false))
+    throw TransportError.disconnected
   }
 
   private func disconnect() {
@@ -480,6 +518,12 @@ public actor SimulatedQuadro: QuadroTransport {
       set(1000, at: controller + 4)
       set(drive.output, at: controller + 6)
     }
+
+    let strip = StatusReport.Offset.strip
+    report.setBE16(UInt16(clamping: Self.stripAtRest.level), at: strip)
+    report.setBE16(UInt16(clamping: Self.stripAtRest.levelScale), at: strip + 2)
+    report[strip + 4] = UInt8(clamping: Self.stripAtRest.scale)
+    report.setBE16(UInt16(clamping: Self.stripAtRest.state), at: strip + 5)
     return report
   }
 

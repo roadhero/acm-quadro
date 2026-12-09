@@ -81,7 +81,7 @@ struct DraftPicker: View {
       }
     }
     .disabled(!shown.isEditable)
-    .takesPendingFocus(for: field)
+    .takesPendingFocus(for: field, isEditable: shown.isEditable)
     .accessibilityValue(shown.spokenValue)
     .accessibilityHint(Self.spokenHint(of: shown, systemSpeaksValue: Self.systemSpeaksValue))
   }

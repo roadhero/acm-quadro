@@ -34,6 +34,12 @@ public struct NameTable: Equatable, Sendable {
     return 17 + sensor
   }
 
+  /// The slot holding the name of lighting zone 0...7.
+  public static func zoneSlot(_ zone: Int) -> Int {
+    precondition((0...7).contains(zone), "zone \(zone) is outside 0...7")
+    return 8 + zone
+  }
+
   public private(set) var bytes: [UInt8]
 
   /// Checks in the order of the `ReportError` cases, so a corrupted report

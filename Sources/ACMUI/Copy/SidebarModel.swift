@@ -39,7 +39,14 @@ public struct SidebarModel: Equatable, Sendable {
   public var statusTone: Tone
   public var rows: [Row]
 
-  public static let pages: [Page] = [.fan(0), .fan(1), .fan(2), .fan(3), .sensors, .device]
+  public static var pages: [Page] { pages(offersLighting: LightingPageOffer.isOn) }
+
+  /// The pages in the sidebar's order, which is the order of the View
+  /// menu's keys: Lighting between Sensors and Device where it is offered.
+  public static func pages(offersLighting: Bool) -> [Page] {
+    [.fan(0), .fan(1), .fan(2), .fan(3), .sensors] + (offersLighting ? [.lighting] : [])
+      + [.device]
+  }
 
   /// The status word. While a save is not confirmed it is "Not saved",
   /// never "In sync".
@@ -60,16 +67,19 @@ public struct SidebarModel: Equatable, Sendable {
   /// being read or cannot be read shows the six titles alone, disabled:
   /// names that were never read are not shown.
   public static func make(
-    device: DeviceFacts, content: DraftContent?, changes: [FieldChange], issues: [DraftIssue]
+    device: DeviceFacts, content: DraftContent?, changes: [FieldChange], issues: [DraftIssue],
+    offersLighting: Bool = LightingPageOffer.isOn
   ) -> SidebarModel {
     let isRead: Bool
     switch device.state {
-    case .connecting, .unreadable: isRead = false
-    case .inSync, .draftPending, .writing, .verifyFailed, .writeIncomplete, .offline:
+    case .unreadable: isRead = false
+    // Being read again, a device keeps the names it was read with.
+    case .connecting, .inSync, .draftPending, .writing, .verifyFailed, .writeIncomplete,
+      .offline:
       isRead = content != nil
     }
 
-    let rows = pages.map { page in
+    let rows = pages(offersLighting: offersLighting).map { page in
       guard isRead, let content else {
         return Row(
           page: page, title: FieldLabels.page(page), name: "", changeCount: 0, issue: nil,
@@ -117,11 +127,14 @@ public enum SidebarRemoval {
   /// The item's help tag: the reason it cannot be chosen, or nothing. The
   /// model's reason comes first. `keepsUnenteredText` is the window's: a
   /// field of the device's page holds text it could not enter because the
-  /// device is away, which would go with the device.
+  /// device is away, which would go with the device. `keepsRefusedLabel`
+  /// is the window's too: the label field of the Device page holds a label
+  /// that was refused.
   public static func help(
-    for refusal: ForgetRefusal?, keepsUnenteredText: Bool = false
+    for refusal: ForgetRefusal?, keepsUnenteredText: Bool = false, keepsRefusedLabel: Bool = false
   ) -> String {
-    refusal.map(sentence(for:)) ?? (keepsUnenteredText ? unenteredText : "")
+    refusal.map(sentence(for:))
+      ?? (keepsRefusedLabel ? refusedLabel : keepsUnenteredText ? unenteredText : "")
   }
 
   /// Which field it is the window does not know: it knows that one holds
@@ -129,6 +142,12 @@ public enum SidebarRemoval {
   public static let unenteredText =
     "This QUADRO has text in a field that was not entered because it is not connected. To"
     + " remove it, first press Escape in that field, or connect it."
+
+  /// The Device page's label field holds a label that was refused and not
+  /// saved. It would go with the device.
+  public static let refusedLabel =
+    "This QUADRO has a label in its field that was not saved. To remove it, first press Escape"
+    + " in that field, or enter a shorter label."
 
   /// Every reason is worded: a reason added to the model does not compile
   /// until it has its sentence here.

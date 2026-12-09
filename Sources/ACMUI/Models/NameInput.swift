@@ -14,7 +14,7 @@ public enum NameInput {
   /// Only what the change put in is judged: the part of `new` between what
   /// it shares with `old` at the start and at the end. A line break in it,
   /// which only a paste brings, is a space: two lines pasted are two words,
-  /// and no sentence names a break. Of the rest, code points that are not
+  /// and no sentence names a break. A no-break space is a space too. Of the rest, code points that are not
   /// printable ASCII are left out, each named in the refusal.
   /// When none of it is left, the change is no change: a refused keystroke
   /// over a selection does not delete the selection. A change that would
@@ -75,8 +75,13 @@ public enum NameInput {
     lineBreaks.contains(scalar.value)
   }
 
-  /// `scalars` with a space for each line break; a carriage return with its
-  /// line feed is one break.
+  /// The spaces that do not break a line: the no-break space, which the
+  /// app's own text has between a number and its unit and which comes with
+  /// text copied from it, and the narrow one.
+  private static let noBreakSpaces: Set<UInt32> = [0xA0, 0x202F]
+
+  /// `scalars` with a space for each line break and each no-break space; a
+  /// carriage return with its line feed is one break.
   private static func spacesForLineBreaks(
     _ scalars: some Sequence<Unicode.Scalar>
   ) -> [Unicode.Scalar] {
@@ -85,7 +90,8 @@ public enum NameInput {
     for scalar in scalars {
       defer { afterCarriageReturn = scalar == "\r" }
       if scalar == "\n", afterCarriageReturn { continue }
-      result.append(isLineBreak(scalar) ? " " : scalar)
+      let isSpace = isLineBreak(scalar) || noBreakSpaces.contains(scalar.value)
+      result.append(isSpace ? " " : scalar)
     }
     return result
   }
@@ -110,7 +116,7 @@ public enum NameInput {
   }
 
   /// "a", "a and b", "a, b and c".
-  private static func list(_ items: [String]) -> String {
+  static func list(_ items: [String]) -> String {
     guard items.count > 1, let last = items.last else { return items.first ?? "" }
     return "\(items.dropLast().joined(separator: ", ")) and \(last)"
   }

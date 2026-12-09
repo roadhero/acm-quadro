@@ -145,7 +145,7 @@ public actor IOKitDeviceProvider: QuadroDeviceProvider {
     continuation.onTermination = { [weak self] _ in
       Task { await self?.removeListener(id) }
     }
-    continuation.yield(Self.attached(current()))
+    continuation.yield(devices.attached())
     return stream
   }
 
@@ -247,7 +247,7 @@ public actor IOKitDeviceProvider: QuadroDeviceProvider {
 
   private func publish() {
     let devices = current()
-    let attached = Self.attached(devices)
+    let attached = self.devices.attached()
     for continuation in listeners.values {
       continuation.yield(attached)
     }
@@ -262,10 +262,6 @@ public actor IOKitDeviceProvider: QuadroDeviceProvider {
 
   private func finishWaiter(_ id: UUID) {
     waiters.removeValue(forKey: id)?.finish()
-  }
-
-  private static func attached(_ devices: [IOKitDeviceInfo]) -> [AttachedDevice] {
-    devices.map { AttachedDevice(id: $0.serial, transport: $0.transport) }
   }
 
   private static func logLeftOut(service: io_service_t, reason: String) {

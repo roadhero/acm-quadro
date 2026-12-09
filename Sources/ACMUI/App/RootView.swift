@@ -6,6 +6,9 @@ import SwiftUI
 public struct RootView: View {
   /// The smallest frame of the design, in points.
   nonisolated static let minimumSize = CGSize(width: 1000, height: 720)
+  /// The window as it first opens: the whole curve card is in view, with
+  /// the row of the source above it and the firmware banner too.
+  public nonisolated static let defaultSize = CGSize(width: 1180, height: 840)
 
   private let root: AppRoot
   private let stagedAccommodations: DisplayAccommodations?

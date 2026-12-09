@@ -29,10 +29,18 @@ public enum StoreError: Error, Equatable, Sendable {
     var labels: [String: String]
   }
 
+  /// The most characters a label can have. A longer one is not stored, and
+  /// one that stands in the file is shown cut to this length.
+  public nonisolated static let longestLabel = 64
+
   private let file: URL
 
-  /// Serial to label.
+  /// Serial to label, each as it is shown: at most `longestLabel` characters.
   public private(set) var labels: [String: String] = [:]
+  /// The labels as the file has them. A label longer than the limit stays
+  /// in the file as it is until that label is changed: loading rewrites
+  /// nothing, and saving another device's label does not cut this one.
+  private var stored: [String: String] = [:]
   /// Why the file was not loaded. While it is set `labels` is empty and the
   /// file is still on disk; the next save moves it aside first.
   public private(set) var loadError: StoreError?
@@ -41,7 +49,8 @@ public enum StoreError: Error, Equatable, Sendable {
   public init(file: URL) {
     self.file = file
     do {
-      labels = try Self.load(file)
+      stored = try Self.load(file)
+      labels = stored.mapValues(Self.shown)
     } catch {
       loadError = error
     }
@@ -52,11 +61,14 @@ public enum StoreError: Error, Equatable, Sendable {
   }
 
   /// Stores `label` trimmed; `nil` or nothing but whitespace removes the
-  /// serial's label. `labels` changes only once the file is written.
+  /// serial's label. A label of more than `longestLabel` characters throws
+  /// `.nameTooLong` and nothing is stored. `labels` changes only once the
+  /// file is written.
   public func setLabel(_ label: String?, for serial: String) throws(StoreError) {
     guard SerialNumber.isPrinted(serial) else { throw .invalidSerial }
     let trimmed = label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    var updated = labels
+    guard trimmed.count <= Self.longestLabel else { throw .nameTooLong }
+    var updated = stored
     updated[serial] = trimmed.isEmpty ? nil : trimmed
 
     let data: Data
@@ -78,7 +90,15 @@ public enum StoreError: Error, Equatable, Sendable {
     } catch {
       throw .io(error.localizedDescription)
     }
-    labels = updated
+    stored = updated
+    labels = updated.mapValues(Self.shown)
+  }
+
+  /// `label` as it is shown: cut to the limit, with no space left at the
+  /// cut.
+  private static func shown(_ label: String) -> String {
+    guard label.count > longestLabel else { return label }
+    return String(label.prefix(longestLabel)).trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
   // MARK: - Private

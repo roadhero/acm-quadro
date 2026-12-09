@@ -28,7 +28,7 @@ public struct DraftToggle: View {
         .labelsHidden()
         .toggleStyle(.switch)
         .disabled(!shown.isEditable)
-        .takesPendingFocus(for: field)
+        .takesPendingFocus(for: field, isEditable: shown.isEditable)
         .accessibilityLabel(shown.spokenLabel)
         .accessibilityValue(shown.spokenValue)
         .accessibilityHint(shown.spokenHint)

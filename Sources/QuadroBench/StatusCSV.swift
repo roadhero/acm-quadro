@@ -19,7 +19,9 @@ public enum StatusCSV {
     let controllers = channels.flatMap { controller in
       ["in_offset", "out_offset", "scale", "output"].map { "ctl\(controller)_\($0)" }
     }
-    return (fixed + unmapped + temperatures + fans + controllers).joined(separator: ",")
+    // The strip's readings as raw numbers: what they mean is not known.
+    let strip = ["strip_level", "strip_level_scale", "strip_scale", "strip_state"]
+    return (fixed + unmapped + temperatures + fans + controllers + strip).joined(separator: ",")
   }()
 
   /// The power-cycle counter of the last status row of a CSV this type
@@ -60,6 +62,8 @@ public enum StatusCSV {
         controller.inputOffset, controller.outputOffset, controller.scale, controller.output,
       ].map(String.init)
     }
+    let strip = status.strip
+    cells += [strip.level, strip.levelScale, strip.scale, strip.state].map(String.init)
     return cells.joined(separator: ",")
   }
 

@@ -1,3 +1,5 @@
+import Foundation
+
 /// Report IDs and fixed reports of the QUADRO HID interface.
 public enum Report {
   /// The output report that makes the device store its live config and names.
@@ -40,14 +42,35 @@ extension QuadroTransport {
   }
 }
 
+/// One stay of a device on the bus, from when it was found until it went.
+/// A device that is pulled and plugged in again is another attachment
+/// under the same serial. Two values are equal only when one was made
+/// from the other.
+public struct AttachmentID: Hashable, Sendable {
+  private let value = UUID()
+
+  /// A new attachment, equal to no other.
+  public init() {}
+}
+
 public struct AttachedDevice: Identifiable, Sendable {
   /// The serial number, as printed on the device.
   public var id: String
   public var transport: any QuadroTransport
+  /// Which stay on the bus this is. A provider gives a device the same
+  /// one in every list for as long as it stays, and another when it comes
+  /// back; a provider that wraps another hands it on unchanged. Whoever
+  /// follows the lists tells by it a device that stayed from one that
+  /// went and came back between two lists.
+  public var attachment: AttachmentID
 
-  public init(id: String, transport: any QuadroTransport) {
+  /// Without an `attachment` the device is a new one.
+  public init(
+    id: String, transport: any QuadroTransport, attachment: AttachmentID = AttachmentID()
+  ) {
     self.id = id
     self.transport = transport
+    self.attachment = attachment
   }
 }
 

@@ -86,8 +86,11 @@ public enum UnfinishedRestoreCopy {
       : "Write Again… writes the settings and names the device has now, which should save them."
   }
 
-  /// What writing does about it, and the other way there is. Every one is
-  /// a write: a session that sends nothing is told none of them.
+  /// What writing does about it, and the other way there is, for the
+  /// alert. Every one is a write: a session that sends nothing is told none
+  /// of them. The row says only what its button does: with the other way
+  /// too it would be over its limit of 45 words, and the alert that
+  /// comes with the row has said it.
   static func wayOut(of restore: UnfinishedRestore, draftHasChanges: Bool) -> [String] {
     switch restore.standing {
     case .finishable(let passes):
@@ -177,6 +180,29 @@ public enum UnfinishedRestoreCopy {
 
 /// Sentences that name a way out where the app has none of its own.
 public enum WayOutCopy {
+  /// While a serial is listed more than once: which, and what the app does
+  /// about it.
+  public static func repeatedSerial(_ serials: [String]) -> String {
+    let named = serials.sorted()
+    let which =
+      named.count == 1
+      ? "the serial \(named[0])" : "the serials \(NameInput.list(named))"
+    return "More than one connected device gives \(which)."
+      + " Only the first one listed is shown and used."
+  }
+
+  /// The whole notice after a file of settings alone was imported.
+  public static func importedSettingsOnly(serial: String, firmware: Int) -> String {
+    "Imported 1 backup. Nothing was written to the device. "
+      + rawImport(serial: serial, firmware: firmware)
+  }
+
+  /// For a device that cannot be read again and again: what can put
+  /// settings back when the app cannot.
+  public static let unreadableAgain =
+    "If this keeps happening, this app cannot put settings back on the device."
+    + " The vendor’s software may be able to."
+
   /// After a file of settings alone was imported: such a file names no
   /// unit and no firmware, and the backup made of it was given the
   /// connected unit's.

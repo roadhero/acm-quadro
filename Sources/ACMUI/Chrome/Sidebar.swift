@@ -20,8 +20,9 @@ struct Sidebar: View {
   }
 
   /// The row that is selected: the window's page, when the sidebar offers
-  /// it. A device that is being read or cannot be read offers none of its
-  /// pages, so nothing is selected while the window is on it.
+  /// it. A device that cannot be read, or is being read for the first
+  /// time, offers none of its pages, so nothing is selected while the
+  /// window is on it.
   nonisolated static func selection(_ route: Route?, in devices: [SidebarModel]) -> Route? {
     guard let route,
       let device = devices.first(where: { $0.serial == route.serial }),
@@ -40,6 +41,7 @@ struct Sidebar: View {
     switch page {
     case .fan: Symbols.fan
     case .sensors: Symbols.sensor
+    case .lighting: Symbols.lighting
     case .device: Symbols.device
     }
   }
@@ -86,9 +88,12 @@ struct Sidebar: View {
     if let device = root.model.device(serial: serial) {
       let refusal = root.model.forgetRefusal(for: device)
       let keepsText = Self.keepsUnenteredText(of: device, in: root.window)
+      let keepsLabel = Self.keepsRefusedLabel(of: device, in: root.window)
       Button(SidebarRemoval.title) { Self.remove(device, in: root) }
-        .disabled(refusal != nil || keepsText)
-        .help(SidebarRemoval.help(for: refusal, keepsUnenteredText: keepsText))
+        .disabled(refusal != nil || keepsText || keepsLabel)
+        .help(
+          SidebarRemoval.help(
+            for: refusal, keepsUnenteredText: keepsText, keepsRefusedLabel: keepsLabel))
     }
   }
 
@@ -101,6 +106,12 @@ struct Sidebar: View {
     (window.hasPendingEdit || window.hasTypedText) && window.route?.serial == device.id
   }
 
+  /// Whether the label field of the Device page of `device`, which the
+  /// window shows, holds a label that was refused and never stored.
+  static func keepsRefusedLabel(of device: DeviceModel, in window: WindowState) -> Bool {
+    window.keepsRefusedText && window.route?.serial == device.id
+  }
+
   /// Drops `device` from the list. Nothing is asked: nothing is lost. The
   /// model decides again, now: a device that came back, or was written,
   /// since the menu opened stays, and the status row says why.
@@ -111,9 +122,22 @@ struct Sidebar: View {
   /// refusal, which the status row shows, says what holds it. The item
   /// cannot be chosen in that state; this is for text typed since the
   /// menu opened.
+  ///
+  /// A label that was refused and is still in its field on the Device
+  /// page was never stored and would go with the device too: the device
+  /// stays, and the status row says so (`SidebarRemoval.refusedLabel`).
   static func remove(_ device: DeviceModel, in root: AppRoot) {
+    // Before anything is entered: entering the label again would say only
+    // why it was refused.
+    if keepsRefusedLabel(of: device, in: root.window) {
+      root.window.notice = .refused(SidebarRemoval.refusedLabel)
+      return
+    }
     root.window.commitPendingEdit()
     if keepsUnenteredText(of: device, in: root.window) { return }
+    // A label typed since the menu opened, and refused just now: its field
+    // says why.
+    if keepsRefusedLabel(of: device, in: root.window) { return }
     switch root.model.forget(device) {
     case nil:
       // The view follows the list; told here too, so nothing of the device

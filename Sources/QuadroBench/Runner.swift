@@ -16,8 +16,14 @@ public struct BenchContext: Sendable {
   public var backups: any BackupStore
   public var now: @Sendable () -> Date
   public var sleep: @Sendable (Duration) async throws -> Void
-  /// Asks the operator whether the bench assumption holds.
+  /// Asks the operator a question that was printed and takes a yes or a no:
+  /// whether the bench assumption holds, and what a step has to be told
+  /// about the bench.
   public var confirm: @Sendable () -> Bool
+  /// The operator's answer to a question a step has put about the bench:
+  /// yes, no, or `nil` when no answer came, as when standard input is
+  /// closed. Through `confirm` unless another is set.
+  public var answer: @Sendable () -> Bool?
   /// Standard output.
   public var echo: @Sendable (String) -> Void
   /// Returns once the operator has cycled the device's power, with the
@@ -45,6 +51,7 @@ public struct BenchContext: Sendable {
     self.now = now
     self.sleep = sleep
     self.confirm = confirm
+    self.answer = { confirm() }
     self.echo = echo
     self.awaitPowerCycle = awaitPowerCycle
     self.lastIOReturn = lastIOReturn
@@ -236,6 +243,12 @@ extension Bench {
         return try await ladder.restore(
           from: URL(fileURLWithPath: folder, isDirectory: true),
           allowingOtherDevice: otherDevice)
+      case .strip(let brightness): return try await ladder.strip(brightness: brightness)
+      case .stripUnsaved(let brightness):
+        return try await ladder.stripUnsaved(brightness: brightness) { question in
+          context.echo(question)
+          return context.answer()
+        }
       }
     }
   }
@@ -247,7 +260,7 @@ extension Bench {
   private static func prerequisite(of step: LadderStep) -> String? {
     switch step {
     case .identical: Command.read(expectConfig: nil, expectNames: nil).name
-    case .chart: LadderStep.identical.name
+    case .chart, .strip, .stripUnsaved: LadderStep.identical.name
     case .persist: LadderStep.chart(rpm: LadderStep.chartSpeed).name
     case .react: LadderStep.persist(expectedRPM: LadderStep.chartSpeed).name
     // Settle reads the device itself before it sends anything.
@@ -260,12 +273,33 @@ extension Bench {
   internal static func refusal(for step: LadderStep, root: URL, serial: String) -> String? {
     let newestFirst = finishedRuns(under: root, serial: serial)
 
-    if case .react = step, let unrestored = unrestoredReaction(in: newestFirst) {
-      let original = root.appendingPathComponent(unrestored.folder)
+    let unrestored = unrestoredReactions(in: newestFirst)
+    if case .react = step, let first = unrestored.first {
+      // Later ones started from what the first left behind: its `original`
+      // folder is the state to go back to.
+      let original = root.appendingPathComponent(first.folder)
         .appendingPathComponent(Ladder.originalFolder)
-      return "refused: \(unrestored.result.command) for \(serial) "
-        + "(\(unrestored.folder)) did not restore the device and no ladder restore has passed "
-        + "since; run quadro-bench ladder restore --from \(shellQuoted(original.path)) first, "
+      let restore = "quadro-bench ladder restore --from \(shellQuoted(original.path)) first"
+      let since = "did not restore the device and no ladder restore has passed since"
+      guard unrestored.count > 1 else {
+        return "refused: \(first.result.command) for \(serial) (\(first.folder)) \(since); "
+          + "run \(restore), or pass --force"
+      }
+      let folders = unrestored.map(\.folder).joined(separator: ", ")
+      return "refused: \(unrestored.count) runs of \(first.result.command) for \(serial) "
+        + "(\(folders)) \(since); run \(restore), which goes back to before the first of them "
+        + "and undoes what was changed on the device between them, or pass --force"
+    }
+
+    if savesWhatTheDeviceHolds(step), let failed = unsetBack(in: newestFirst).last {
+      let original = root.appendingPathComponent(failed.folder)
+        .appendingPathComponent(Ladder.originalFolder)
+      let attempted = failed.result.reason?.hasPrefix(Ladder.putBackFailedMarker) == true
+      return "refused: \(failed.result.command) for \(serial) (\(failed.folder)) "
+        + (attempted ? "could not set back" : "ended without setting back")
+        + " what the device held, and no ladder restore has passed since: the device may "
+        + "hold a config that is not saved, which this step would store. Run "
+        + "quadro-bench ladder restore --from \(shellQuoted(original.path)) first, "
         + "or pass --force"
     }
 
@@ -340,23 +374,56 @@ extension Bench {
   /// clears it. A later react does not, however it ended: forced past the
   /// gate it may have sent nothing at all.
   ///
-  /// Of several, the first one: the later ones started from what it left
-  /// behind, so its `original` folder is the state to go back to.
-  private static func unrestoredReaction(in newestFirst: [FinishedRun]) -> FinishedRun? {
+  /// All of them, oldest first: the later ones started from what the
+  /// first left behind, so its `original` folder is the state to go back
+  /// to.
+  private static func unrestoredReactions(in newestFirst: [FinishedRun]) -> [FinishedRun] {
     let react = LadderStep.react.name
     let restore = LadderStep.restore(from: "").name
-    var unrestored: FinishedRun?
+    var unrestored: [FinishedRun] = []
     for run in newestFirst.reversed() {
       let passed = run.result.verdict == Verdict.pass.name
       if run.result.command == restore, passed {
-        unrestored = nil
-      } else if unrestored == nil, run.result.command == react, !passed,
+        unrestored = []
+      } else if run.result.command == react, !passed,
         run.result.reason?.hasPrefix(Ladder.restoreFailedMarker) == true
       {
-        unrestored = run
+        unrestored.append(run)
       }
     }
     return unrestored
+  }
+
+  /// Whether `step` sends a save, or takes what the device holds as the
+  /// state to go back to: either would make a config that was set and not
+  /// saved the stored one.
+  private static func savesWhatTheDeviceHolds(_ step: LadderStep) -> Bool {
+    switch step {
+    case .identical, .chart, .react, .strip, .stripUnsaved: true
+    // Persist only reads, settle saves nothing, and a restore is the way back.
+    case .persist, .settle, .restore: false
+    }
+  }
+
+  /// The strip-unsaved runs that did not set back what the device held,
+  /// because the set back failed or because the step stopped before it,
+  /// with no restore passed since, oldest first.
+  private static func unsetBack(in newestFirst: [FinishedRun]) -> [FinishedRun] {
+    let unsaved = LadderStep.stripUnsaved(brightness: LadderStep.stripBrightness).name
+    let restore = LadderStep.restore(from: "").name
+    var failed: [FinishedRun] = []
+    for run in newestFirst.reversed() {
+      let passed = run.result.verdict == Verdict.pass.name
+      if run.result.command == restore, passed {
+        failed = []
+      } else if run.result.command == unsaved, !passed,
+        let reason = run.result.reason,
+        reason.hasPrefix(Ladder.putBackFailedMarker) || reason.hasPrefix(Ladder.notPutBackMarker)
+      {
+        failed.append(run)
+      }
+    }
+    return failed
   }
 
   // MARK: - Power cycle

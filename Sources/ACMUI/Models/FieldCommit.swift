@@ -167,7 +167,7 @@ public enum FieldCommit {
   /// "400 °C is out of range: enter −327.6 to 327.6 °C. The value was not changed."
   static func refusal(of text: String, for field: FieldID, locale: Locale) -> String {
     var typed = ShownNumber.signed(quoted(text))
-    if let unit = FieldLabels.unit(field) { typed += " \(unit)" }
+    if let unit = FieldLabels.unit(field) { typed = ShownNumber.with(typed, unit) }
     guard let format = field.format else {
       return "\(typed) is out of range. The value was not changed."
     }
@@ -194,7 +194,7 @@ public enum FieldCommit {
     }
     let count = format.fractionDigits == 1 ? "one decimal" : "two decimals"
     let smallest = format.string(rawPerShownStep(format), locale: locale)
-    let step = unit.map { "\(smallest) \($0)" } ?? smallest
+    let step = unit.map { ShownNumber.with(smallest, $0) } ?? smallest
     return "\(label) takes \(count) (\(step))."
   }
 

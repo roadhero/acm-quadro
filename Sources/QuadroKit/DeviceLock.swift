@@ -118,12 +118,18 @@ public final class DeviceLock: Sendable {
   /// holder files.
   private static let taken = Atomic<Int>(0)
 
+  /// The names of the holder files this process has written in this run.
+  /// Any other file under its pid was left by a process that has ended and
+  /// had the same pid: the pid is alive, the holder is not.
+  private static let written = Mutex<Set<String>>([])
+
   /// The holders that have a file in `directory` and are still running,
   /// ordered by when they took the lock: by the second they said, then by
   /// process, then by the order in which that process took them, which the
   /// file's name carries. The order is total, so it is the same every
-  /// time. A file of a process that has ended is removed, and so is one
-  /// that cannot be read; with `removingAll`, every file is.
+  /// time. A file of a process that has ended is removed, also when its
+  /// pid is this process's by now, and so is one that cannot be read; with
+  /// `removingAll`, every file is.
   private static func holders(in directory: URL, removingAll: Bool) -> [Holder] {
     let folder = directory.appendingPathComponent(holdersName, isDirectory: true)
     let files =
@@ -134,7 +140,9 @@ public final class DeviceLock: Sendable {
       let holder = (try? Data(contentsOf: file)).flatMap {
         try? decoder.decode(Holder.self, from: $0)
       }
-      if let holder, !removingAll, isRunning(holder.pid) {
+      let isLeftover =
+        holder?.pid == getpid() && !written.withLock { $0.contains(file.lastPathComponent) }
+      if let holder, !removingAll, !isLeftover, isRunning(holder.pid) {
         let name = file.deletingPathExtension().lastPathComponent
         // `<pid>-<n>`; a file named otherwise comes after those, by name.
         let parts = name.split(separator: "-", omittingEmptySubsequences: false)
@@ -163,6 +171,8 @@ public final class DeviceLock: Sendable {
     // one a process with this pid left behind, and is replaced.
     let number = taken.add(1, ordering: .sequentiallyConsistent).newValue
     let file = folder.appendingPathComponent("\(holder.pid)-\(number).json")
+    // Before the file is there: a listing must never find it unknown.
+    _ = written.withLock { $0.insert(file.lastPathComponent) }
     do {
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
       try encoder.encode(holder).write(to: file, options: .atomic)

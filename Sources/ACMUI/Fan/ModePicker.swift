@@ -145,6 +145,9 @@ struct ModePicker: View {
   @Environment(AppRoot.self) private var root
   @Environment(\.locale) private var locale
   @Environment(\.accessibilitySettings) private var settings
+  @Environment(\.isEnabled) private var isEnabled
+  /// The width the segmented control draws at; 0 until it is known.
+  @State private var pickerWidth: CGFloat = 0
   @FocusState private var isFocused: Bool
 
   init(fan: Int, device: DeviceModel) {
@@ -193,6 +196,11 @@ struct ModePicker: View {
         // it draws it stands off its place.
         .fixedSize()
         .frame(height: FormRowMetrics.line)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+          proxy.size.width
+        } action: { width in
+          pickerWidth = width
+        }
         .disabled(!shown.isEditable)
         .focused($isFocused)
         // The picker's title is its label; one more would be said twice.
@@ -203,6 +211,9 @@ struct ModePicker: View {
             .font(Typography.caption)
             .foregroundStyle(Theme.color(for: shown.tone, settings))
             .fixedSize(horizontal: false, vertical: true)
+            // As wide as the picker at most, however wide the page is: a
+            // long sentence wraps under it and does not run on past it.
+            .frame(maxWidth: pickerWidth > 0 ? pickerWidth : nil, alignment: .leading)
             // The picker says it as its hint.
             .accessibilityHidden(true)
         }
@@ -213,7 +224,9 @@ struct ModePicker: View {
       // Only where the keyboard reaches a segmented control: a request it
       // cannot take lands on the next text field instead.
       if FanPageFocus.anchor(for: target, fan: fan, mode: mode) == .mode,
-        root.environment.isFullKeyboardAccessEnabled()
+        PendingFocus.asks(
+          keyboardNavigation: root.environment.isFullKeyboardAccessEnabled(),
+          takesInput: shown.isEditable && isEnabled)
       {
         isFocused = true
       }

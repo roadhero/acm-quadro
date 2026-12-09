@@ -775,9 +775,15 @@ private final class DemoPendingSaves: PendingSaves {
   func reports(for serial: String) -> Set<WriteStage> { saves.reports(for: serial) }
   var isDamaged: Bool { saves.isDamaged }
 
-  func record(_ reports: Set<WriteStage>, for serial: String) throws(StoreError) {
+  func record(
+    _ reports: Set<WriteStage>, before backup: BackupReference?, for serial: String
+  ) throws(StoreError) {
     if isClosed.withLock({ $0 }) { throw .io("the demo rig was discarded") }
-    try saves.record(reports, for: serial)
+    try saves.record(reports, before: backup, for: serial)
+  }
+
+  func backupBeforeUnsaved(for serial: String) -> BackupReference? {
+    saves.backupBeforeUnsaved(for: serial)
   }
 
   func unfinishedRestore(for serial: String) -> RestoreRecord? {

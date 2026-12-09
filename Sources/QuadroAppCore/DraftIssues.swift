@@ -14,6 +14,8 @@ public struct DraftIssue: Equatable, Sendable {
   public var severity: Finding.Severity
   /// The fan the issue is about, 0-based; `nil` for a sensor field.
   public var fan: Int?
+  /// The lighting zone the issue is about, 0-based; `nil` for any other.
+  public var zone: Int?
   /// Where to show the issue: the fields to edit to be rid of it. Empty: the
   /// issue is about the fan as a whole.
   ///
@@ -23,12 +25,21 @@ public struct DraftIssue: Equatable, Sendable {
   /// the leader's field, and the follower's own mode, which ends the
   /// following. `fan` stays the follower: at the leader's field the issue
   /// says that the follower has it, not the leader.
+  ///
+  /// A follower can hold another value than its leader in such a field:
+  /// other software wrote it so, or the device was left so. The leader's
+  /// field is named all the same, also a switch that the leader has as it
+  /// should be: an edit of it gives the follower its leader's settings
+  /// again, and the follower's mode is the other way out.
   public var fields: [FieldID]
 
-  public init(kind: Kind, severity: Finding.Severity, fan: Int?, fields: [FieldID]) {
+  public init(
+    kind: Kind, severity: Finding.Severity, fan: Int?, zone: Int? = nil, fields: [FieldID]
+  ) {
     self.kind = kind
     self.severity = severity
     self.fan = fan
+    self.zone = zone
     self.fields = fields
   }
 }
@@ -41,7 +52,7 @@ public enum DraftIssues {
     var issues = Rules.check(content.config, status: status).map { finding in
       DraftIssue(
         kind: .rule(finding.code), severity: finding.severity, fan: finding.fan,
-        fields: fields(of: finding, in: content.config))
+        zone: finding.zone, fields: fields(of: finding, in: content.config))
     }
     for field in FieldID.all {
       guard let value = misfit(of: field, in: content) else { continue }
@@ -122,6 +133,10 @@ public enum DraftIssues {
       case "curve.temperatures": return implausibleCurveTemperatures(ofFan: finding.fan, in: config)
       default: return []
       }
+    // A lighting finding is about its zone as a whole.
+    case .ledRangeOutsideLimit, .lightLimitsNotRising, .lightNotEditable,
+      .ledRangeOutsideLimitHeld, .zoneCovered, .lightSourceMissing, .lightSourceNotConnected:
+      return []
     }
   }
 

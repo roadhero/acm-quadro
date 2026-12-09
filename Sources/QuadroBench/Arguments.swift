@@ -58,6 +58,9 @@ public enum RawRequest: Equatable, Sendable {
 public enum LadderStep: Equatable, Sendable {
   /// The chart speed `ladder chart` writes; the bench device held 2000.
   public static let chartSpeed = 2100
+  /// The strip brightness `ladder strip` and `ladder strip-unsaved` set, of
+  /// 255.
+  public static let stripBrightness = 128
 
   case identical
   /// Pauses in milliseconds between a set and the read after it.
@@ -68,6 +71,10 @@ public enum LadderStep: Equatable, Sendable {
   /// `otherDevice` writes files that are not on record as the attached
   /// device's own.
   case restore(from: String, otherDevice: Bool = false)
+  /// Writes the strip's brightness, 0 to 255, and saves it.
+  case strip(brightness: Int)
+  /// Sets the strip's brightness and sets the original back, with no save.
+  case stripUnsaved(brightness: Int)
 
   public var name: String {
     switch self {
@@ -77,6 +84,8 @@ public enum LadderStep: Equatable, Sendable {
     case .persist: "ladder-persist"
     case .react: "ladder-react"
     case .restore: "ladder-restore"
+    case .strip: "ladder-strip"
+    case .stripUnsaved: "ladder-strip-unsaved"
     }
   }
 }
@@ -110,7 +119,7 @@ public enum Command: Equatable, Sendable {
     // Persist only reads; the operator cycles the power.
     case .ladder(.persist): false
     case .ladder(.identical), .ladder(.settle), .ladder(.chart), .ladder(.react),
-      .ladder(.restore):
+      .ladder(.restore), .ladder(.strip), .ladder(.stripUnsaved):
       true
     }
   }
@@ -205,15 +214,30 @@ public enum Arguments {
           Run fan 1 on a 50 % and a 100 % preset for 30 s each, compare power
           and speed, then put the device back. What the device held at the
           start is kept in the run folder's original/. Putting back is
-          tried up to 3 times while the device cannot be read.
+          tried up to 3 times while the device cannot be read, and once
+          when it is disconnected: connect it again and run ladder
+          restore --from that original/.
       ladder restore --from DIR [--other-device]
           Write back config.bin and names.bin of DIR: a read's run folder,
           the original/ of a react run, or a folder of the backup store.
           Refused when DIR's result.json or info.json names another serial
           than the device attached, or DIR records none; --other-device
           writes the files all the same.
+      ladder strip [--brightness N]
+          Set the strip's brightness (0 to 255, default \(LadderStep.stripBrightness)), save it and
+          check that nothing else changed. Inconclusive, with nothing
+          sent, when the device already holds that brightness.
+      ladder strip-unsaved [--brightness N]
+          Find out whether the LEDs change before a save: set the strip's
+          brightness, read it back, ask what the strip shows, then set
+          back the config read at the start and read that back. No save
+          is sent. What the device held at the start is kept in the run
+          folder's original/ before the first set. When the set back
+          fails, nothing more is sent: the device stored nothing new, and
+          ladder restore --from that original/ writes it back.
       A ladder step runs only after the step before it passed for this
-      device (read, identical, chart, persist, react), and react not after
+      device (read, identical, chart, persist, react), strip and
+      strip-unsaved only after identical passed, and react not after
       a react that could not put the device back, until a ladder restore
       passed; --force overrides both. react never runs while fan 1 is
       already on a power preset: restore the device first.
@@ -225,6 +249,9 @@ public enum Arguments {
 
     Ctrl-C, SIGTERM and SIGHUP (a closed terminal window) end the command
     with a result on record; ladder react puts the device back first.
+    ladder identical, chart and restore still pass, with exit status 0,
+    when the signal comes after their write was read back: only the
+    samples after it are missing.
 
     Exit status: 0 pass, 1 fail, 2 usage, 3 inconclusive.
     """
@@ -233,6 +260,7 @@ public enum Arguments {
   private static let valueFlags: Set<String> = [
     "--serial", "--out", "--transport", "--expect-config", "--expect-names", "--seconds", "--csv",
     "--save-after", "--save-delay", "--rpm", "--from", "--min-gap", "--pauses", "--rounds",
+    "--brightness",
   ]
   private static let switchFlags: Set<String> = [
     "--yes", "--raw", "--fix-crc", "--no-verify-before-save", "--force", "--send-invalid", "--other-device", "--allow-short-gap", "--without-backup",
@@ -440,6 +468,12 @@ public enum Arguments {
       }
       step = .restore(from: folder, otherDevice: scan.switches.contains("--other-device"))
       flags.formUnion(["--from", "--other-device"])
+    case "strip":
+      step = .strip(brightness: try stripBrightness(scan))
+      flags.insert("--brightness")
+    case "strip-unsaved":
+      step = .stripUnsaved(brightness: try stripBrightness(scan))
+      flags.insert("--brightness")
     default:
       throw UsageError("unknown ladder step \(name)")
     }
@@ -495,6 +529,16 @@ public enum Arguments {
       throw UsageError("--rpm is not a speed: \(text)")
     }
     return Int(speed)
+  }
+
+  /// `--brightness`, or the brightness the strip steps set. The field is
+  /// one byte.
+  private static func stripBrightness(_ scan: Scan) throws(UsageError) -> Int {
+    guard let text = scan.values["--brightness"] else { return LadderStep.stripBrightness }
+    guard let brightness = UInt8(text) else {
+      throw UsageError("--brightness is not 0 to 255: \(text)")
+    }
+    return Int(brightness)
   }
 
   /// Decimal, or hex with a `0x` prefix.

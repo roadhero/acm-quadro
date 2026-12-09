@@ -168,7 +168,7 @@ public enum ChangeRows {
     }
     if raw < 0 { text = (isSpoken ? "minus " : "\u{2212}") + text }
     let unit = isSpoken ? Wording.spokenUnit(of: field) : FieldLabels.unit(field)
-    return unit.map { "\(text) \($0)" } ?? text
+    return unit.map { isSpoken ? "\(text) \($0)" : ShownNumber.with(text, $0) } ?? text
   }
 
   /// Whether the mode a fan is in uses `field`. A setting that is not used

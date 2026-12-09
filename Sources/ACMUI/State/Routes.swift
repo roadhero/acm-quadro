@@ -4,7 +4,27 @@ import QuadroKit
 /// One page of a device, in the order of ⌘1…⌘6. Fans are 0-based.
 public enum Page: Hashable, Sendable {
   case fan(Int)
-  case sensors, device
+  case sensors, lighting, device
+}
+
+/// Whether the Lighting page is offered: listed in the sidebar and in the
+/// View menu. Off until the page has its settings to show, so that a
+/// release made meanwhile has no page with nothing on it.
+public enum LightingPageOffer {
+  public static let isOn = false
+}
+
+/// What the Lighting page shows that is the window's and not the draft's:
+/// which zone the editor is on, 0-based, and whether the preview plays.
+/// Kept across a re-read, a reconnection and a write; not undone.
+public struct LightingSelection: Equatable, Sendable {
+  public var zone = 0
+  public var isPlaying = true
+
+  public init(zone: Int = 0, isPlaying: Bool = true) {
+    self.zone = zone
+    self.isPlaying = isPlaying
+  }
 }
 
 /// A page of one device: what the sidebar selects.

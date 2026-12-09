@@ -42,7 +42,8 @@ struct HeaderModel: Equatable {
   /// `page` is the one the window shows and `device` its device. `draft`,
   /// `content`, `changes` and `issues` are that device's draft's.
   ///
-  /// Without a device, and for one that is being read or cannot be read,
+  /// Without a device, for one that cannot be read and for one that is
+  /// being read for the first time,
   /// the header has a title and a subtitle and nothing to press.
   ///
   /// `undoRoute` is where the menus send Undo and Redo now, for a draft
@@ -122,11 +123,15 @@ struct HeaderModel: Equatable {
     return count == 1 ? "1 problem blocks writing" : "\(count) problems block writing"
   }
 
-  /// Whether the device's settings were read, going by its state.
+  /// Whether the device's settings were read, going by its state. One
+  /// that is being read has them only when it was read before, and then
+  /// its draft holds them: `make` asks for the content as well.
   private static func isRead(_ device: DeviceFacts) -> Bool {
     switch device.state {
-    case .connecting, .unreadable: false
-    case .inSync, .draftPending, .writing, .verifyFailed, .writeIncomplete, .offline: true
+    case .unreadable: false
+    case .connecting, .inSync, .draftPending, .writing, .verifyFailed, .writeIncomplete,
+      .offline:
+      true
     }
   }
 
@@ -159,11 +164,18 @@ struct HeaderModel: Equatable {
     }
     // Whatever else is so: nothing is written in this launch.
     if device.isReadOnly { return disabled(ReadOnlyCopy.banner) }
-    if case .writing = device.state { return disabled("The device is being written") }
-    if device.state == .offline || !device.isAttached {
-      return disabled("The device is not connected")
+    if case .writing = device.state {
+      return disabled(DeviceStateCopy.tag(DeviceStateCopy.beingWritten))
     }
-    if draft.isLocked { return disabled("The device is being written") }
+    if device.state == .offline || !device.isAttached {
+      return disabled(DeviceStateCopy.tag(DeviceStateCopy.notConnected))
+    }
+    if draft.isLocked { return disabled(DeviceStateCopy.tag(DeviceStateCopy.beingWritten)) }
+    // No review opens while the device is read again (`FlowController`):
+    // what it holds is not known until the read has ended.
+    if device.state == .connecting || device.isReadingAgain {
+      return disabled(DeviceStateCopy.tag(DeviceStateCopy.beingReadAgain))
+    }
     if hasBlocks { return disabled("Fix the blocked values first") }
     // A restore that a write finishes: the review it opens is the one
     // that finishes it, whether the draft holds the backup as changes or
@@ -177,6 +189,14 @@ struct HeaderModel: Equatable {
         help: finishesTheRestore(of: restore.date, locale: locale, timeZone: timeZone))
     }
     if draft.isDirty || hasPendingEdit {
+      // The draft was set against readings that have stopped arriving, or
+      // against none: its write waits for them.
+      if device.readingsHoldTheDraftsWrite(
+        draftIsDirty: draft.isDirty, hasPendingEdit: hasPendingEdit),
+        let refusal = device.readingsRefusal(locale: locale, timeZone: timeZone)
+      {
+        return disabled(DeviceStateCopy.tag(refusal))
+      }
       return Control(isShown: true, isEnabled: true, help: "Review the changes, then write them")
     }
     // A restore that cannot be finished, or is no longer being finished,

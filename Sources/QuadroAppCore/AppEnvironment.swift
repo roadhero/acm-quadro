@@ -81,6 +81,11 @@ public struct AppEnvironment: Sendable {
   /// `sleep`, so an environment whose `sleep` returns at once must leave it
   /// `nil`. On a device a set that hung came back after 5 s by itself.
   public var transportDeadline: Duration?
+  /// How long after a status report the readings count as stale when no
+  /// other has come; `nil` never lets them go stale by age. For a real
+  /// device, which sends a report about every second. A simulated one
+  /// sends one when something changes, and has none.
+  public var readingsStaleAfter: Duration?
   /// The reports each device was sent without a confirmed save.
   public var pendingSaves: any PendingSaves
   /// The app was started to read devices and send them nothing: the models
@@ -119,6 +124,9 @@ public struct AppEnvironment: Sendable {
   public static let defaultSettleTime = Duration.seconds(1)
   /// With margin, like the settle time.
   public static let defaultReadRetryPause = Duration.seconds(1)
+  /// A few of the device's periods of about a second: one report that is
+  /// late or lost does not make the readings stale.
+  public static let defaultReadingsStaleAfter = Duration.seconds(5)
   /// Twice the 5 s after which the system gave up a set that hung on a
   /// device, so that the system's own timeout is what is seen where it works.
   public static let defaultTransportDeadline = Duration.seconds(10)
@@ -176,14 +184,21 @@ public struct AppEnvironment: Sendable {
   /// through this environment. `resuming` names the reports an earlier
   /// session set without a confirmed save. With a `serial`, the session
   /// puts every report on record in `pendingSaves` under it before the set,
-  /// and sends no report it could not put on record.
+  /// with the backup it took before, and sends no report it could not put
+  /// on record. `backupBefore` can name another backup as the state before
+  /// the write: asked at each set, and when it gives one, that one goes on
+  /// record instead of the session's own.
   public func makeSession(
     transport: any QuadroTransport, resuming: Set<WriteStage>,
-    recordingUnsavedFor serial: String? = nil
+    recordingUnsavedFor serial: String? = nil,
+    backupBefore: (@Sendable () -> Backup?)? = nil
   ) -> QuadroSession {
-    var record: (@Sendable (Set<WriteStage>) throws -> Void)?
+    var record: (@Sendable (Set<WriteStage>, Backup) throws -> Void)?
     if let serial {
-      record = { [pendingSaves] reports in try pendingSaves.record(reports, for: serial) }
+      record = { [pendingSaves] reports, backup in
+        try pendingSaves.record(
+          reports, before: BackupReference(backupBefore?() ?? backup), for: serial)
+      }
     }
     return QuadroSession(
       transport: transport, backups: backups, saveDelay: saveDelay, settleTime: settleTime,

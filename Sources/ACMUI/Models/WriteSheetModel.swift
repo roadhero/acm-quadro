@@ -151,7 +151,7 @@ public struct WriteSheetModel: Equatable, Sendable {
     let fans = live.fans
     guard fans.indices.contains(fan) else { return nil }
     let power = ReadingFormat.power(fans[fan].power, locale: locale)
-    return "\(FieldLabels.fan(fan)) is now at \(power) % fan power, \(fans[fan].rpm) rpm."
+    return "\(FieldLabels.fan(fan)) is now at \(power)\u{00A0}% fan power, \(fans[fan].rpm)\u{00A0}rpm."
   }
 
   /// The sentence on the backups a write saved, from their titles, oldest

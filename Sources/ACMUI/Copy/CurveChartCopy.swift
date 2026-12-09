@@ -33,7 +33,7 @@ enum CurveChartCopy {
   }
 
   static func nowLabel(isRenewed: Bool) -> String {
-    isRenewed ? "Now" : "Last reading"
+    isRenewed ? "Now" : "Last known"
   }
 
   /// "will not run" only where the geometry finds the rules' `willNotRun`.
@@ -52,7 +52,8 @@ enum CurveChartCopy {
 
   static func latchNote(startup: Int, fan: Int, locale: Locale) -> String {
     let passes = Wording(locale: locale).value(startup, of: .fan(fan, .startupTemperature))
-    return "According to the QUADRO manual, output stays 0 % until the sensor first passes \(passes)."
+    return
+      "According to the QUADRO manual, output stays 0\u{00A0}% until the sensor first passes \(passes)."
   }
 
   /// "Point 6 of 16 · 33.5 °C · controller 37 % → fan power 50 %".
@@ -83,7 +84,7 @@ enum CurveChartCopy {
   }
 
   static func restHint(selected point: Int) -> String {
-    "Point \(point + 1) selected. ← → 0.1 °C · ↑ ↓ 1 % · ⇧ ×10 · Space next point · Home/End"
+    "Point \(point + 1) selected. ← → 0.1\u{00A0}°C · ↑ ↓ 1\u{00A0}% · ⇧ ×10 · Space next point · Home/End"
       + " · Esc deselects"
   }
 
@@ -106,7 +107,7 @@ enum CurveChartCopy {
   ) -> String {
     guard let power else { return waiting }
     func percent(_ raw: Int) -> String {
-      shown(ReadingFormat.power(raw, locale: locale)) + " %"
+      ShownNumber.with(shown(ReadingFormat.power(raw, locale: locale)), "%")
     }
     var parts: [String] = []
     if let reportedAt {
@@ -120,7 +121,8 @@ enum CurveChartCopy {
       device += "controller \(percent(controller)) → "
     }
     if let temperature {
-      parts.append(shown(ReadingFormat.temperature(temperature, locale: locale)) + " \(unit)")
+      parts.append(
+        ShownNumber.with(shown(ReadingFormat.temperature(temperature, locale: locale)), unit))
     }
     parts.append(device + "fan power \(percent(power))")
     return parts.joined(separator: " · ")

@@ -40,10 +40,15 @@ public enum FlowRouter {
   /// route is of this read. Whoever words the alert later asks again.
   public static func afterAttach(
     serial: String, old: DeviceState, new: DeviceState, sent: DraftContent?,
-    device: DraftContent?, unsaved: Set<WriteStage>, hasFailure: Bool
+    device: DraftContent?, unsaved: Set<WriteStage>, hasFailure: Bool,
+    isFirstReadSinceAttach: Bool = false
   ) -> AlertRoute? {
     switch old {
     case .offline, .connecting: break
+    // The first read after the attach failed, and this one is the first
+    // that was answered: it says what the device holds, as the attach's
+    // own read would have.
+    case .unreadable where isFirstReadSinceAttach: break
     case .inSync, .draftPending, .writing, .verifyFailed, .writeIncomplete, .unreadable:
       return nil
     }

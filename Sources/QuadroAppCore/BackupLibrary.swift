@@ -70,6 +70,8 @@ extension Backup {
   public private(set) var lastError: String?
 
   private let environment: AppEnvironment
+  /// Who is told of a backup this library deleted.
+  @ObservationIgnored private var deletionListeners: [@MainActor (Backup) -> Void] = []
   private var refreshesStarted = 0
   private var refreshApplied = 0
 
@@ -132,8 +134,16 @@ extension Backup {
     return backup
   }
 
+  /// Has `body` called with every backup that `delete(_:)` removes from
+  /// the store, for whoever holds a backup it read earlier. A backup that
+  /// goes from the store any other way is told to nobody.
+  public func whenDeleted(_ body: @escaping @MainActor (Backup) -> Void) {
+    deletionListeners.append(body)
+  }
+
   public func delete(_ backup: Backup) async throws(BackupImportError) {
     let failure = await Self.remove(backup, from: environment.backups)
+    if failure == nil { deletionListeners.forEach { $0(backup) } }
     // Also after a failure: a backup that could not be found means the
     // list is out of date.
     await refresh()

@@ -270,6 +270,9 @@ public enum IssueCopy {
       case .unknownValue:
         return "\(its(issue.fields.first, or: "a setting")) has a value this app does not know."
           + " It is left as it is."
+      case .ledRangeOutsideLimit, .lightLimitsNotRising, .lightNotEditable,
+        .ledRangeOutsideLimitHeld, .zoneCovered, .lightSourceMissing, .lightSourceNotConnected:
+        return lighting(code, zone: issue.zone)
       }
     }
   }
@@ -300,8 +303,8 @@ public enum IssueCopy {
     case .rule(let code):
       switch code {
       case .percentOutOfRange:
-        return "\(label(issue.fields.first, or: "a power")) must be from 0 to 100 "
-          + "\(w.isSpoken ? "percent" : "%")."
+        return "\(label(issue.fields.first, or: "a power")) must be from "
+          + (w.isSpoken ? "0 to 100 percent" : "0 to 100\u{00A0}%") + "."
       case .minAboveMax:
         let minimum = subject.value(of: .minPower, w)
         let maximum = subject.value(of: .maxPower, w)
@@ -383,7 +386,52 @@ public enum IssueCopy {
       case .unknownValue:
         return "\(label(issue.fields.first, or: "a setting")) has a value this app does not know."
           + " It is left as it is."
+      case .ledRangeOutsideLimit, .lightLimitsNotRising, .lightNotEditable,
+        .ledRangeOutsideLimitHeld, .zoneCovered, .lightSourceMissing, .lightSourceNotConnected:
+        return lighting(code, zone: issue.zone)
       }
+    }
+  }
+
+  private static func rangeFault(_ fault: LEDRangeFault, of who: String) -> String {
+    switch fault {
+    case .noLEDs: "\(who) has no LEDs."
+    case .pastLastLED: "\(who) reaches past LED 90."
+    }
+  }
+
+  /// The sentence of a lighting finding, the same wherever it stands.
+  private static func lighting(_ code: Finding.Code, zone: Int?) -> String {
+    let who = zone.map { "Zone \($0 + 1)" } ?? "A zone"
+    switch code {
+    case .ledRangeOutsideLimit(let fault):
+      return "\(rangeFault(fault, of: who)) Change its LEDs before writing."
+    case .ledRangeOutsideLimitHeld(let fault):
+      return rangeFault(fault, of: who)
+    case .lightLimitsNotRising:
+      return "\(who): Limits must rise from step to step."
+    case .lightNotEditable(.effect):
+      return "\(who) has an effect this app cannot write."
+        + " Choose another effect or remove the zone."
+    case .lightNotEditable(.source):
+      return "\(who) follows a source this app does not know."
+        + " Choose a sensor or remove the zone."
+    case .zoneCovered(let zones):
+      let names = zones.map { String($0 + 1) }
+      let covering =
+        names.count > 1
+        ? "Zones \(names.dropLast().joined(separator: ", ")) and \(names.last ?? "")"
+        : "Zone \(names.first ?? "")"
+      return "\(who) shows on no LED: \(covering) \(names.count > 1 ? "cover" : "covers") it."
+    case .lightSourceMissing:
+      return "\(who) follows the sensor, and no sensor is chosen."
+    case .lightSourceNotConnected(let sensor):
+      return "\(who) follows \(FieldLabels.sensor(sensor)), which is not connected."
+    case .percentOutOfRange, .minAboveMax, .curveTemperaturesDecrease, .followsItself,
+      .followsAFollower, .sourceRequired, .willNotRun, .canStop, .sourceNotConnected,
+      .outsideUsualRange, .outsidePlausibleRange, .unknownValue:
+      // Not a lighting finding: worded where its fan is known.
+      return "\(who) has a setting to check."
     }
   }
 
@@ -424,7 +472,9 @@ public enum IssueCopy {
       // None of these is raised at a leader's field: a follower's controller
       // is not judged, and its mode, source and fallback are its own.
       case .curveTemperaturesDecrease, .followsItself, .followsAFollower, .sourceRequired,
-        .sourceNotConnected, .outsideUsualRange, .outsidePlausibleRange, .unknownValue:
+        .sourceNotConnected, .outsideUsualRange, .outsidePlausibleRange, .unknownValue,
+        .ledRangeOutsideLimit, .lightLimitsNotRising, .lightNotEditable,
+        .ledRangeOutsideLimitHeld, .zoneCovered, .lightSourceMissing, .lightSourceNotConnected:
         return "\(who) has a setting to check on its own page."
       }
     }

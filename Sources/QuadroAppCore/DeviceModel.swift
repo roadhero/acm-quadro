@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import QuadroKit
+import Synchronization
 
 /// Why a device that is attached cannot be shown or written.
 public enum UnreadableReason: Equatable, Sendable {
@@ -112,6 +113,9 @@ public struct WriteFailure: Equatable, Sendable {
   /// nothing was asked: the call may still be carried out, and the device
   /// takes nothing more from this connection until it is attached anew.
   public var callDidNotReturn = false
+  /// The names were not sent because the write was cancelled after its
+  /// settings were saved. `kind` is `.notSent` then.
+  public var wasCancelled = false
 
   /// Without a `kind` it follows from the rest: `.disconnected` when
   /// `disconnected`, `.mismatch` when there are `mismatches`, otherwise by
@@ -152,7 +156,9 @@ public struct WriteFailure: Equatable, Sendable {
   /// is the only way that pass reaches `.verifyingSave`. The device has
   /// then stored the settings it holds, which a failed read-back says may
   /// not be the ones it was sent. `false` with `report == .config`: the
-  /// settings it holds are lost at the next power loss.
+  /// settings it holds may be lost at the next power loss. Only "may":
+  /// when the call that sent the save threw, the device can have taken the
+  /// save all the same.
   ///
   /// It is about the settings only, never the names. When the names pass
   /// failed (`report == .names`) it is `false` whatever became of the
@@ -191,9 +197,14 @@ public enum NothingSentReason: Equatable, Sendable {
   /// Any other cause found once the call had started: the device did not
   /// answer or answered with a report that is not valid, the session was
   /// busy or found the settings to break a rule, the settings do not fit
-  /// their fields, the call was cancelled. A call the model refuses before
-  /// it starts (`WriteRefusal`) has no reason here: its outcome names it.
+  /// their fields. A call the model refuses before it starts
+  /// (`WriteRefusal`) has no reason here: its outcome names it.
   case other(String)
+  /// The call was cancelled before anything was sent. `lastError` is
+  /// "cancelled". A write cancelled between its two passes, with the
+  /// settings saved and the names not sent, is not this: it has a
+  /// `failure`, whose `wasCancelled` says so.
+  case cancelled
 }
 
 public enum WriteOutcome: Equatable, Sendable {
@@ -327,8 +338,9 @@ public struct UnfinishedRestore: Equatable, Sendable {
   public private(set) var snapshot: DeviceSnapshot?
   /// The latest valid status report.
   public private(set) var live: StatusReport?
-  /// `live` is not being renewed: the status stream ended, or the device is
-  /// not attached.
+  /// `live` is not being renewed: the status stream ended, the device is
+  /// not attached, or no report has come for longer than
+  /// `AppEnvironment.readingsStaleAfter` since the last one.
   public private(set) var liveIsStale = false
   /// When `snapshot` was read from the device: at the attach, a reload,
   /// the read-back of a write or a restore, or the read after one that
@@ -360,6 +372,22 @@ public struct UnfinishedRestore: Equatable, Sendable {
   private var recordedUnsaved: Set<WriteStage>
   /// The last attach read other settings than the read before it.
   public private(set) var deviceChangedWhileAway = false
+  /// Which stay of the device on the bus the model is attached to; `nil`
+  /// while it is not attached.
+  public private(set) var attachment: AttachmentID?
+  /// Attached, and no read has been answered since: the first read is
+  /// still running, or it failed and none has succeeded yet. `false` once
+  /// a read is answered, and while not attached.
+  public private(set) var isUnreadSinceAttach = false
+  /// A read asked for with `reload()` is running. Nothing can be written
+  /// meanwhile (`canWrite` is `false`); the state stays what it was.
+  public private(set) var isReadingAgain = false
+  /// How many attaches have had a read answered. It goes up by one with
+  /// the first read that is answered after an attach, whether that was the
+  /// attach's own read or a later one, in the same change as `snapshot`
+  /// and `deviceChangedWhileAway`: who waits for "the device is back and
+  /// read" watches this, not the states in between.
+  public private(set) var firstReadsAfterAttach = 0
   /// Something was sent to the device since `snapshot` was read, and no
   /// read was answered after it: the read after a failed write failed too,
   /// or was not made. What the device holds is then not what `snapshot`
@@ -368,7 +396,7 @@ public struct UnfinishedRestore: Equatable, Sendable {
   /// once the device is read.
   public private(set) var lastReadIsOutdated = false
   /// Why the last call of `write()`, `restore(_:)` or
-  /// `restoreAutomaticBackup()` started and sent nothing. `nil` after a
+  /// `restoreAutomaticBackup(_:)` started and sent nothing. `nil` after a
   /// call that sent something, and after one that was refused before it
   /// started: every such call clears it first, so it is never about an
   /// earlier call than the last.
@@ -410,7 +438,18 @@ public struct UnfinishedRestore: Equatable, Sendable {
   /// What the store said of the backup `restoreRecord` names, for a record
   /// this model met at an attach and has not taken up as `failedJob`.
   private var restoreLookup: RestoreLookup?
+  /// The backup the record of unsaved reports names as taken before the
+  /// write that left them: found in the store at an attach. `nil` when the
+  /// record names none, or the store does not have it.
+  private var backupOnRecord: Backup?
+  /// The backup the record names and the store did not have at the attach.
+  private var backupGoneFromRecord: BackupReference?
   @ObservationIgnored private var statusTask: Task<Void, Never>?
+  @ObservationIgnored private var staleTask: Task<Void, Never>?
+  /// The backup that counts as the state before the write that is
+  /// running, where that is not the one its session takes: asked by the
+  /// session's record of unsaved reports at each set.
+  @ObservationIgnored private let backupBeforeTheWrite = BackupBox()
   @ObservationIgnored private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
   public init(serial: String, environment: AppEnvironment, backups: BackupLibrary) {
@@ -422,12 +461,14 @@ public struct UnfinishedRestore: Equatable, Sendable {
     if environment.pendingSaves.isDamaged {
       pendingSaveError = "the app’s list of unconfirmed saves cannot be read"
     }
+    backups.whenDeleted { [weak self] in self?.backupWasDeleted($0) }
   }
 
   isolated deinit {
     // Otherwise the task waits on, holding the transport, until the next
     // status report shows it that the model is gone.
     statusTask?.cancel()
+    staleTask?.cancel()
   }
 
   // MARK: - State
@@ -541,6 +582,33 @@ public struct UnfinishedRestore: Equatable, Sendable {
   /// model; what the model has read about it does not.
   public var hasRestoreOnRecord: Bool { restoreRecord != nil }
 
+  /// The backup `restoreAutomaticBackup(_:)` puts back: what the device held
+  /// before the write that failed (`failure.backup`), or, with a save
+  /// unconfirmed and no failure of this run, the backup on record as taken
+  /// before the write that left it so, found in the store at the attach.
+  /// `nil` without either, also when that backup is no longer in the store
+  /// or does not load.
+  public var automaticBackup: Backup? {
+    // `backupOnRecord` goes with the last unsaved report.
+    failure?.backup ?? backupOnRecord
+  }
+
+  /// `automaticBackup` is not of a failure of this run: it was found by the
+  /// record of an earlier one, and its date is all that is known of that
+  /// write.
+  public var automaticBackupIsFromEarlierRun: Bool {
+    failure == nil && automaticBackup != nil
+  }
+
+  /// When the backup was taken that the record names as the one from
+  /// before the write that left a save unconfirmed, and that the store no
+  /// longer has or cannot load: there is nothing to go back to, and this
+  /// says which backup that was. `nil` when the record names none, when
+  /// its backup is there (`automaticBackup`), and once nothing is unsaved.
+  public var automaticBackupGoneDate: Date? {
+    automaticBackup == nil ? backupGoneFromRecord?.date : nil
+  }
+
   public var canRevert: Bool { draft.isDirty && !draft.isLocked }
 
   /// The draft's issues the device does not have: what writing the draft
@@ -624,9 +692,13 @@ public struct UnfinishedRestore: Equatable, Sendable {
 
   /// The part of `attach` that needs no waiting: from here on the model is
   /// attached. Returns what `completeAttach` is to be called with.
-  func connect(_ transport: any QuadroTransport) -> Int {
+  func connect(
+    _ transport: any QuadroTransport, attachment: AttachmentID = AttachmentID()
+  ) -> Int {
     connection += 1
     self.transport = transport
+    self.attachment = attachment
+    isUnreadSinceAttach = true
     session = nil
     phase = .connecting
     followStatus(of: transport)
@@ -648,17 +720,40 @@ public struct UnfinishedRestore: Equatable, Sendable {
       guard connection == self.connection else { return }
       if restoreRecord == record { restoreLookup = lookup }
     }
+    // The same for a write an earlier run left with a save unconfirmed:
+    // the backup taken before it, if the record names one.
+    //
+    // Only a backup of this unit: the app records no other, and going back
+    // asks no question about another unit's backup. An entry that names
+    // one, as an edited or a foreign file can, names nothing here.
+    if failure == nil, backupOnRecord == nil, !recordedUnsaved.isEmpty,
+      let named = environment.pendingSaves.backupBeforeUnsaved(for: id), named.serial == id
+    {
+      let found = await Self.lookUp(named, in: environment.backups)
+      guard connection == self.connection else { return }
+      backupOnRecord = found
+      backupGoneFromRecord = found == nil ? named : nil
+    }
     guard let transport else { return }
     let session = environment.makeSession(
-      transport: transport, resuming: unsavedReports, recordingUnsavedFor: id)
+      transport: transport, resuming: unsavedReports, recordingUnsavedFor: id,
+      backupBefore: { [box = backupBeforeTheWrite] in box.backup })
     self.session = session
-    await read(session, isAttach: true)
+    await read(session)
   }
 
   /// Whether the restore `record` names is the one this model holds as
   /// the job that failed.
   private func hasTakenUp(_ record: RestoreRecord) -> Bool {
     if case .restore(let backup) = failedJob { record.names(backup) } else { false }
+  }
+
+  /// The backup `named`, as the store lists it; `nil` when it is not
+  /// listed, does not load, or the store cannot be read.
+  @concurrent nonisolated private static func lookUp(
+    _ named: BackupReference, in store: any BackupStore
+  ) async -> Backup? {
+    (try? store.list(serial: named.serial))?.first { named.names($0) }
   }
 
   /// The backup `record` names, as the store lists it. A backup that does
@@ -684,7 +779,11 @@ public struct UnfinishedRestore: Equatable, Sendable {
     connection += 1
     statusTask?.cancel()
     statusTask = nil
+    staleTask?.cancel()
+    staleTask = nil
     transport = nil
+    attachment = nil
+    isUnreadSinceAttach = false
     session = nil
     liveIsStale = true
     phase = .offline
@@ -692,9 +791,12 @@ public struct UnfinishedRestore: Equatable, Sendable {
   }
 
   /// Reads the device again. Does nothing while detached or busy.
+  /// `isReadingAgain` is `true` for as long as it runs.
   public func reload() async {
     guard let session, !isBusy else { return }
-    await read(session, isAttach: false)
+    isReadingAgain = true
+    defer { isReadingAgain = false }
+    await read(session)
   }
 
   // MARK: - Writing
@@ -710,11 +812,20 @@ public struct UnfinishedRestore: Equatable, Sendable {
   /// not put on the device. Like the restore it finishes, that consults
   /// no rule: a block of the draft stops it only once the draft was edited
   /// and is a draft again.
+  ///
+  /// A restore of another unit's backup is finished only when its record
+  /// says that the question about that was answered. Otherwise the call is
+  /// refused as `.staleConfirmation` and nothing is sent: `restore(_:)`
+  /// with a confirmation for that backup is the way on, and puts the answer
+  /// on record.
   @discardableResult public func write() async -> WriteOutcome {
     forgetNothingSent()
     if let writeRefusal { return .refused(writeRefusal) }
     if let session, let unfinished = restoreToFinish {
       guard !unfinished.passes.isEmpty else { return .refused(.nothingToWrite) }
+      guard unfinished.backup.serial == id || confirmedOnRecord(unfinished.backup) else {
+        return .refused(.staleConfirmation)
+      }
       return await perform(
         .restore(unfinished.backup, namesOnly: unfinished.passes == [.names]), on: session)
     }
@@ -753,19 +864,44 @@ public struct UnfinishedRestore: Equatable, Sendable {
     }
     if let writeRefusal { return .refused(writeRefusal) }
     guard let session else { return .refused(.notConnected) }
-    return await perform(.restore(confirmation.backup), on: session)
+    return await perform(.restore(confirmation.backup), on: session, confirmed: true)
+  }
+
+  /// Whether the record of the restore of `backup` says that the question
+  /// about another unit's backup was answered.
+  private func confirmedOnRecord(_ backup: Backup) -> Bool {
+    restoreRecord.map { $0.names(backup) && $0.crossUnitConfirmed } ?? false
+  }
+
+  /// What to ask before `automaticBackup` is put back; `nil` without one,
+  /// and while the device is detached or has never been read. The draft is
+  /// not thrown away by going back.
+  public func confirmationForRestoringAutomaticBackup() -> RestoreConfirmation? {
+    guard isAttached, let snapshot, let backup = automaticBackup else { return nil }
+    return RestoreConfirmation(
+      backup: backup, targetSerial: id, targetFirmware: snapshot.status.firmware,
+      discardsDraft: false)
   }
 
   /// Puts back what the device held before the write that failed
-  /// (`failure.backup`). After a failed write of the draft, what the draft
+  /// (`failure.backup`), as `confirmation` named it: one made for another
+  /// device, or for a backup that is not `automaticBackup` any more, is
+  /// refused as `.staleConfirmation`. After a failed write of the draft, what the draft
   /// held is kept as edits against the restored device, to be written
   /// again, also when the device had taken all of it. After a failed
   /// restore the draft holds the backup that was to be restored, so that
   /// writing again finishes it; going back gives that up, and the draft
   /// follows the device, unless it was edited since.
-  public func restoreAutomaticBackup() async -> WriteOutcome {
+  ///
+  /// After a relaunch there is no `failure`. The backup is then the one on
+  /// record as taken before the write that left a save unconfirmed
+  /// (`automaticBackup`), when the store still has it.
+  public func restoreAutomaticBackup(_ confirmation: RestoreConfirmation) async -> WriteOutcome {
     forgetNothingSent()
-    guard let backup = failure?.backup else { return .refused(.nothingToWrite) }
+    guard let backup = automaticBackup else { return .refused(.nothingToWrite) }
+    guard confirmation.targetSerial == id, confirmation.backup == backup else {
+      return .refused(.staleConfirmation)
+    }
     if let writeRefusal { return .refused(writeRefusal) }
     guard let session else { return .refused(.notConnected) }
     return await perform(.automaticRestore(backup), on: session)
@@ -773,7 +909,7 @@ public struct UnfinishedRestore: Equatable, Sendable {
 
   // MARK: - Private: reading
 
-  private func read(_ session: QuadroSession, isAttach: Bool) async {
+  private func read(_ session: QuadroSession) async {
     let started = connection
     isBusy = true
     defer { endOperation() }
@@ -798,8 +934,16 @@ public struct UnfinishedRestore: Equatable, Sendable {
           "the device gives the serial \(read.status.serial), and was listed as \(id)"))
       draft.isLocked = true
     case .success(let read):
-      if isAttach, let snapshot {
-        deviceChangedWhileAway = read.config != snapshot.config || read.names != snapshot.names
+      // The first read that is answered since the attach says whether the
+      // device holds other settings than when it was last read, whether
+      // it is the attach's own read or one after that failed.
+      if isUnreadSinceAttach {
+        if let snapshot {
+          deviceChangedWhileAway =
+            read.config != snapshot.config || read.names != snapshot.names
+        }
+        isUnreadSinceAttach = false
+        firstReadsAfterAttach += 1
       }
       take(read)
       // Without edits the draft is what the device held at the read before
@@ -890,11 +1034,11 @@ public struct UnfinishedRestore: Equatable, Sendable {
   }
 
   private static func content(of snapshot: DeviceSnapshot) -> DraftContent {
-    DraftContent(config: snapshot.config.decode(), names: snapshot.names)
+    DraftContent(reading: snapshot.config, names: snapshot.names)
   }
 
   private static func content(of backup: Backup) -> DraftContent {
-    DraftContent(config: backup.config.decode(), names: backup.names)
+    DraftContent(reading: backup.config, names: backup.names)
   }
 
   // MARK: - Private: writing
@@ -911,6 +1055,16 @@ public struct UnfinishedRestore: Equatable, Sendable {
     }
   }
 
+  /// A backup was deleted in the app. The one the record names as taken
+  /// before a write of an earlier run, found in the store at the attach,
+  /// is then no longer offered: what is said is that it is gone. The backup
+  /// of a failure of this run stays; the app keeps that one in memory.
+  private func backupWasDeleted(_ backup: Backup) {
+    guard backupOnRecord == backup else { return }
+    backupOnRecord = nil
+    backupGoneFromRecord = BackupReference(backup)
+  }
+
   /// Called first by each of the three calls that write, before anything
   /// can refuse them.
   private func forgetNothingSent() {
@@ -918,8 +1072,11 @@ public struct UnfinishedRestore: Equatable, Sendable {
     nothingSent = nil
   }
 
+  /// `confirmed` is for a restore that a confirmation started: the answer
+  /// to the question about another unit's backup goes on record with it.
   private func perform(
-    _ job: Job, on session: QuadroSession, countingAsUnsaved forced: Set<WriteStage> = []
+    _ job: Job, on session: QuadroSession, countingAsUnsaved forced: Set<WriteStage> = [],
+    confirmed: Bool = false
   ) async -> WriteOutcome {
     // A restore is on record before anything of it is sent, so that one
     // the app does not live to see end is known at the next launch. A
@@ -928,9 +1085,12 @@ public struct UnfinishedRestore: Equatable, Sendable {
     if case .restore(let backup, namesOnly: false) = job {
       let record = RestoreRecord(
         backupSerial: backup.serial, stamp: backup.stamp,
-        // A restore that is being finished keeps what its record says.
-        crossUnitConfirmed: restoreRecord.flatMap { $0.names(backup) ? $0 : nil }?
-          .crossUnitConfirmed ?? (backup.serial != id))
+        // A restore that a confirmation started was asked about; one
+        // that is being finished keeps what its record says.
+        crossUnitConfirmed: confirmed
+          ? backup.serial != id
+          : restoreRecord.flatMap { $0.names(backup) ? $0 : nil }?.crossUnitConfirmed
+            ?? (backup.serial != id))
       if record != restoreRecord {
         do {
           try environment.pendingSaves.recordRestore(record, for: id)
@@ -945,6 +1105,10 @@ public struct UnfinishedRestore: Equatable, Sendable {
         restoreLookup = nil
       }
     }
+
+    // Going back takes a backup of the half-written state it replaces.
+    // The state before the write is still the one it goes back to.
+    if case .automaticRestore(let original) = job { backupBeforeTheWrite.backup = original }
 
     let started = connection
     let phaseBefore = phase
@@ -978,6 +1142,9 @@ public struct UnfinishedRestore: Equatable, Sendable {
           // shown so now, with the names left in the draft: whatever
           // becomes of the names pass starts from what the device holds.
           beforeStoredConfig = backup
+          // Also for the record of the names pass: the state before this
+          // write is the one before its settings, not the one between.
+          backupBeforeTheWrite.backup = backup
           take(written)
           draft.rebase(onto: Self.content(of: written), discardingEdits: false)
           await backups.refresh()
@@ -1011,6 +1178,7 @@ public struct UnfinishedRestore: Equatable, Sendable {
       restoreLookup = before.lookup
     }
 
+    backupBeforeTheWrite.backup = nil
     isSending = false
     if case .unreadable = phase {
       // Stays locked until a read succeeds.
@@ -1097,11 +1265,13 @@ public struct UnfinishedRestore: Equatable, Sendable {
     /// config pass that stored its report it is a write that stopped half
     /// way: `failure` says so, and the config is not pending any more.
     @discardableResult func sentNothing(
-      _ reason: String, disconnected: Bool = false, backupFailed: Bool = false
+      _ reason: String, disconnected: Bool = false, backupFailed: Bool = false,
+      cancelled: Bool = false
     ) -> Bool {
       guard let beforeStoredConfig else {
         lastError = reason
-        nothingSent = backupFailed ? .backupFailed(reason) : .other(reason)
+        nothingSent =
+          cancelled ? .cancelled : backupFailed ? .backupFailed(reason) : .other(reason)
         if started == connection { phase = phaseBefore }
         return false
       }
@@ -1109,6 +1279,7 @@ public struct UnfinishedRestore: Equatable, Sendable {
         report: .names, lastStep: lastProgress?.step ?? .reading, backup: beforeStoredConfig,
         disconnected: disconnected, message: reason, mismatches: [],
         storedMayDifferFromBackup: storedMayDiffer(after: job, unsavedBefore: unsavedBefore))
+      failure?.wasCancelled = cancelled
       // Only a draft is sent in two passes.
       failedJob = .draft
       if started == connection { phase = .ready }
@@ -1188,7 +1359,7 @@ public struct UnfinishedRestore: Equatable, Sendable {
           findings.map { finding in
             DraftIssue(
               kind: .rule(finding.code), severity: finding.severity, fan: finding.fan,
-              fields: DraftIssues.fields(of: finding, in: config))
+              zone: finding.zone, fields: DraftIssues.fields(of: finding, in: config))
           }))
 
     case .failure(.busy):
@@ -1220,7 +1391,7 @@ public struct UnfinishedRestore: Equatable, Sendable {
         beforeStoredConfig == nil
         ? "cancelled"
         : "cancelled after the settings were saved; the names were not written"
-      return sentNothing(reason) ? .failed : .cancelled
+      return sentNothing(reason, cancelled: true) ? .failed : .cancelled
 
     case .failure(.unreadable(let error)):
       sentNothing(Self.describe(error))
@@ -1262,12 +1433,12 @@ public struct UnfinishedRestore: Equatable, Sendable {
   /// How `lastError` begins when a restore was not started because it
   /// could not be put on record as begun first.
   static let restoreNotOnRecord =
-    "nothing was sent, because the app could not note the restore as begun: "
+    "the app could not note the restore as begun: "
 
   /// How `lastError` and `WriteFailure.message` begin when a report was not
   /// sent because it could not be put on record as unsaved first.
   static let notOnRecord =
-    "nothing was sent, because the app could not update its list of unconfirmed saves: "
+    "the app could not update its list of unconfirmed saves: "
 
   /// `lastError` when a set was stopped because its bytes could not be
   /// kept in the record of exchanges with real devices.
@@ -1372,8 +1543,8 @@ public struct UnfinishedRestore: Equatable, Sendable {
         let answered = try? ConfigBlob(validating: actual)
       else { return [] }
       return DraftDiff.changes(
-        from: DraftContent(config: sent.decode(), names: backup.names),
-        to: DraftContent(config: answered.decode(), names: backup.names))
+        from: DraftContent(reading: sent, names: backup.names),
+        to: DraftContent(reading: answered, names: backup.names))
     case .names:
       guard let sent = try? NameTable(validating: expected),
         let answered = try? NameTable(validating: actual)
@@ -1396,6 +1567,11 @@ public struct UnfinishedRestore: Equatable, Sendable {
   private func setUnsaved(_ reports: Set<WriteStage>) {
     guard reports != recordedUnsaved else { return }
     recordedUnsaved = reports
+    // With nothing unsaved the record names no backup any more.
+    if reports.isEmpty {
+      backupOnRecord = nil
+      backupGoneFromRecord = nil
+    }
     do {
       try environment.pendingSaves.record(reports, for: id)
       pendingSaveError = nil
@@ -1463,6 +1639,36 @@ public struct UnfinishedRestore: Equatable, Sendable {
     liveIsStale = false
     lastReportAt = environment.now()
     draft.setStatus(report)
+    watchForStaleReadings()
+  }
+
+  /// Marks the readings stale when no report follows the one just shown
+  /// within `AppEnvironment.readingsStaleAfter`: a device that stays
+  /// listed and stops sending is not shown as current for ever. Each
+  /// report starts the wait anew.
+  private func watchForStaleReadings() {
+    staleTask?.cancel()
+    guard let limit = environment.readingsStaleAfter else { return }
+    staleTask = Task { [weak self, sleep = environment.sleep] in
+      do {
+        try await sleep(limit)
+      } catch {
+        // Cancelled: a newer report came, or the device went.
+        return
+      }
+      if Task.isCancelled { return }
+      self?.liveIsStale = true
+    }
+  }
+}
+
+/// One backup, set on the main actor and read from a session's actor.
+private final class BackupBox: Sendable {
+  private let held = Mutex<Backup?>(nil)
+
+  var backup: Backup? {
+    get { held.withLock { $0 } }
+    set { held.withLock { $0 = newValue } }
   }
 }
 

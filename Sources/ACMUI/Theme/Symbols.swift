@@ -10,10 +10,13 @@ enum Symbols {
   static let blocked = "xmark.octagon.fill"
   static let fan = "fan"
   static let sensor = "thermometer.medium"
+  static let lighting = "light.strip.2"
   static let device = "cpu"
   static let unproven = "circle.dashed"
   static let ring = "circle"
   static let dot = "circle.fill"
+  static let play = "play.fill"
+  static let pause = "pause.fill"
 
   /// A tone has a shape of its own as well as a colour, so the two never
   /// have to be told apart by colour alone.

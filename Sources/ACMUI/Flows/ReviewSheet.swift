@@ -86,7 +86,7 @@ extension ReviewModel {
     case .restore(let confirmation):
       compare(with: confirmation.backup)
     case .automaticRestore:
-      if let backup = device.failure?.backup { compare(with: backup) }
+      if let backup = device.automaticBackup { compare(with: backup) }
     }
     return make(
       kind: kind, device: held, target: target, changes: changes, newIssues: newIssues,
@@ -97,7 +97,7 @@ extension ReviewModel {
   }
 
   private static func content(of backup: Backup) -> DraftContent {
-    DraftContent(config: backup.config.decode(), names: backup.names)
+    DraftContent(reading: backup.config, names: backup.names)
   }
 }
 

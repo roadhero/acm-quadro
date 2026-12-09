@@ -75,6 +75,30 @@ enum Metrics {
   static let autoSetupPopover = CGSize(width: 620, height: 132)
   static let nameErrorPopover: CGFloat = 320
 
+  // MARK: Lighting
+  /// The preview of the strip, pinned over the page.
+  static let stripPreviewCard: CGFloat = 96
+  /// Left of the LED axis, in the preview and in the zones card alike, so
+  /// that an LED, its tick and every zone's bar stand in one line.
+  static let zoneLabelColumn: CGFloat = 264
+  static let zoneLabelColumnNarrow: CGFloat = 216
+  /// Under this width of the window the label column is the narrow one.
+  static let zoneLabelColumnNarrowBelow: CGFloat = 1100
+  static func zoneLabelColumn(windowWidth: CGFloat) -> CGFloat {
+    windowWidth < zoneLabelColumnNarrowBelow ? zoneLabelColumnNarrow : zoneLabelColumn
+  }
+  /// Between the label column and the first LED.
+  static let ledAxisGap: CGFloat = 12
+  static let ledRuler: CGFloat = 14
+  static let ledRow: CGFloat = 28
+  /// The most one LED takes of the axis, however few there are.
+  static let ledPitchMax: CGFloat = 24
+  /// The brackets that say which zone shows on which LEDs.
+  static let shownBand: CGFloat = 16
+  static let zoneRow: CGFloat = 28
+  static let colourWell = CGSize(width: 44, height: 24)
+  static let colourPopover: CGFloat = 320
+
   /// The side of the square that takes clicks for the unproven marker, a
   /// small button and a curve point, whatever their drawn size.
   static let hitArea: CGFloat = 24

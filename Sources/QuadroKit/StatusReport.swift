@@ -32,6 +32,22 @@ public struct ControllerReading: Equatable, Sendable {
   }
 }
 
+/// The strip's part of a status report, as raw numbers. What these readings
+/// mean is not known; they are kept so that they can be put on record.
+public struct StripReading: Equatable, Sendable {
+  public var level: Int  // 16 bits
+  public var levelScale: Int  // 16 bits
+  public var scale: Int  // 8 bits
+  public var state: Int  // 16 bits
+
+  public init(level: Int, levelScale: Int, scale: Int, state: Int) {
+    self.level = level
+    self.levelScale = levelScale
+    self.scale = scale
+    self.state = state
+  }
+}
+
 /// A validated status report (0x01). The bytes always have the right length
 /// and report ID; the report carries no checksum. Fields are read from the
 /// bytes on demand, so the unmapped part of the report is kept as received.
@@ -47,6 +63,7 @@ public struct StatusReport: Equatable, Sendable {
     static let temperatures = 0x34
     static let fans = 0x70
     static let controllers = 0xA4
+    static let strip = 0xD4
   }
 
   private static let channels = 0..<4
@@ -129,5 +146,15 @@ public struct StatusReport: Equatable, Sendable {
         output: Int(bytes.be16(o + 6))
       )
     }
+  }
+
+  public var strip: StripReading {
+    let o = Offset.strip
+    return StripReading(
+      level: Int(bytes.be16(o)),
+      levelScale: Int(bytes.be16(o + 2)),
+      scale: Int(bytes[o + 4]),
+      state: Int(bytes.be16(o + 5))
+    )
   }
 }

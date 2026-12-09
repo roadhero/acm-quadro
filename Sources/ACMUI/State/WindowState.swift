@@ -16,6 +16,20 @@ import QuadroKit
   /// points. Emptied when the review closes.
   public var expandedReviewRows: Set<ChangeRows.Row.ID> = []
   public var curve = CurveSelection()
+  /// The Lighting page's selection of each device that has one other
+  /// than the first zone, playing. No page switch, re-read, reconnection
+  /// or write clears it; a device that is no longer listed takes its own
+  /// with it.
+  private var lighting: [String: LightingSelection] = [:]
+
+  /// The Lighting page's selection for the device with `serial`.
+  public func lightingSelection(of serial: String) -> LightingSelection {
+    lighting[serial] ?? LightingSelection()
+  }
+
+  public func setLightingSelection(_ selection: LightingSelection, of serial: String) {
+    lighting[serial] = selection == LightingSelection() ? nil : selection
+  }
   public var notice: PageNotice?
   /// The backup the Device page marks, by id. It may name one that is no
   /// longer stored: whoever reads it looks the backup up. Kept from page to
@@ -239,6 +253,7 @@ import QuadroKit
       quitUnderWrite = nil
     }
     removeAlerts { alert in alert.serial.map { !devices.contains($0) } ?? false }
+    lighting = lighting.filter { devices.contains($0.key) }
 
     if let shown = route, devices.contains(shown.serial) { return }
     replaceRegistration(with: nil)

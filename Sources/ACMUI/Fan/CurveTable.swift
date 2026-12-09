@@ -301,6 +301,10 @@ enum CurveTableMetrics {
   /// insets its own.
   static let textInset = DraftField.cellInset
   static let height = Metrics.row * CGFloat(CurveCell.points.count + 1)
+  /// At a cell's leading edge, the room of the mark an invalid cell
+  /// carries with Differentiate Without Colour: the number ends at the
+  /// trailing edge and leaves it free.
+  static let markRoom: CGFloat = 12
 
   static func width(of cell: CurveCell) -> CGFloat {
     cell.isOutput ? controllerColumn : temperatureColumn
@@ -439,8 +443,28 @@ struct CurveTable: View {
     }
   }
 
-  @ViewBuilder private func cell(
+  private func cell(
     _ cell: CurveCell, _ shown: CurveTableModel.Cell, live: CurveCell
+  ) -> some View {
+    content(of: cell, shown, live: live)
+      // An invalid cell is red. Where colour is not to be the only sign
+      // (Differentiate Without Colour) it carries the mark of a block too,
+      // inside its own width, at rest and while it holds the field.
+      .overlay(alignment: .leading) {
+        if shown.isInvalid, settings.differentiate {
+          Image(symbol: Symbols.blocked)
+            .font(.system(size: 9))
+            .foregroundStyle(Theme.blocked(settings))
+            .frame(width: CurveTableMetrics.markRoom)
+            .allowsHitTesting(false)
+            // The cell's spoken value says what is wrong.
+            .accessibilityHidden(true)
+        }
+      }
+  }
+
+  @ViewBuilder private func content(
+    of cell: CurveCell, _ shown: CurveTableModel.Cell, live: CurveCell
   ) -> some View {
     if cell == live {
       DraftField(

@@ -43,7 +43,10 @@ public struct ReadOnlyDeviceProvider: QuadroDeviceProvider {
     let forwarding = Task {
       for await devices in lists {
         continuation.yield(
-          devices.map { AttachedDevice(id: $0.id, transport: ReadOnlyTransport($0.transport)) })
+          devices.map {
+            AttachedDevice(
+              id: $0.id, transport: ReadOnlyTransport($0.transport), attachment: $0.attachment)
+          })
       }
       continuation.finish()
     }

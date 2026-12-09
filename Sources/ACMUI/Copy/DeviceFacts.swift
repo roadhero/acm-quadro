@@ -41,6 +41,52 @@ public struct DeviceFacts: Equatable, Sendable {
   public var today: Date?
   /// How many devices the app lists. With more than one, an alert about
   /// this one says which it is about.
+  /// The device's draft holds settings: it was read before. While such a
+  /// device is read again its pages stay as they are.
+  public var hasSettings = false
+  /// The device is read again while its settings stay on show
+  /// (`DeviceModel.isReadingAgain`): Read Again, or the read before a
+  /// review.
+  public var isReadingAgain = false
+  /// A status report has arrived from the device (`DeviceModel.live`).
+  /// Without one there are no readings, however fresh.
+  public var hasReadings = true
+  /// When the backup was taken that an earlier run put on record as the
+  /// one from before the write that left a save unconfirmed, and that the
+  /// store still has and loads (`DeviceModel.automaticBackup` with no
+  /// failure of this run). `nil` without one.
+  public var backupOnRecordDate: Date?
+  /// When the backup was taken that the record names and the store no
+  /// longer has (`DeviceModel.automaticBackupGoneDate`); `nil` otherwise.
+  public var backupGoneDate: Date?
+
+  /// The readings of a device that is attached and read are not to be
+  /// gone by: none has arrived, or they stopped arriving. A device that is
+  /// away or being read is said to be that, and not this.
+  public var readingsAreStale: Bool { isRead && (liveIsStale || !hasReadings) }
+
+  /// The sentence for it (`DeviceStateCopy.noReadingsSince`); `nil` while
+  /// the readings are renewed.
+  public func readingsRefusal(locale: Locale, timeZone: TimeZone) -> String? {
+    guard readingsAreStale else { return nil }
+    guard hasReadings, let last = lastReportAt else {
+      return DeviceStateCopy.noReadingsSince(nil)
+    }
+    return DeviceStateCopy.noReadingsSince(
+      SubtitleCopy.readTime(last, today: today, locale: locale, timeZone: timeZone))
+  }
+
+  /// A write of the draft waits for readings: the settings were chosen
+  /// against readings that are no longer the device's. Never the writes
+  /// that put settings where they belong whatever the readings say: Write
+  /// Again…, finishing a restore, going back to a backup.
+  public func readingsHoldTheDraftsWrite(draftIsDirty: Bool, hasPendingEdit: Bool) -> Bool {
+    guard readingsAreStale, draftIsDirty || hasPendingEdit else { return false }
+    if let restore = unfinishedRestore, case .finishable = restore.standing, !hasPendingEdit {
+      return false
+    }
+    return true
+  }
   public var listedDevices = 1
   /// No other listed device carries this one's label. Where one does, an
   /// alert that leads with the label adds the serial.
@@ -116,6 +162,11 @@ public struct DeviceFacts: Equatable, Sendable {
     settleTime = device.settleTime
     isReadOnly = device.isReadOnly
     unfinishedRestore = device.unfinishedRestore
+    hasSettings = device.draft.content != nil
+    isReadingAgain = device.isReadingAgain
+    hasReadings = device.live != nil
+    backupOnRecordDate = device.automaticBackupIsFromEarlierRun ? device.automaticBackup?.date : nil
+    backupGoneDate = device.automaticBackupGoneDate
     listedDevices = model.devices.count
     if let label, !label.isEmpty {
       labelIsUnique = !model.devices.contains {

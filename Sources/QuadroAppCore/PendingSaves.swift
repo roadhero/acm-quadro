@@ -2,6 +2,50 @@ import Foundation
 import QuadroKit
 import Synchronization
 
+/// Names a backup in the store without holding any of it: the unit it was
+/// taken from and its stamp, which together are its id there.
+public struct BackupReference: Equatable, Sendable {
+  /// The unit the backup was taken from.
+  public var serial: String
+  /// The backup's stamp, `yyyyMMdd'T'HHmmss'Z'`.
+  public var stamp: String
+
+  public init(serial: String, stamp: String) {
+    self.serial = serial
+    self.stamp = stamp
+  }
+
+  public init(_ backup: Backup) {
+    self.init(serial: backup.serial, stamp: backup.stamp)
+  }
+
+  /// When the backup was taken, as its stamp says; `nil` for a stamp that
+  /// is not one.
+  public var date: Date? {
+    guard let date = try? Self.stampStyle.parse(stamp), date.formatted(Self.stampStyle) == stamp
+    else { return nil }
+    return date
+  }
+
+  /// Whether this names the stored backup `backup`.
+  public func names(_ backup: Backup) -> Bool {
+    backup.serial == serial && backup.stamp == stamp
+  }
+
+  /// Whether the serial is in printed form and the stamp is a stamp.
+  var isWellFormed: Bool { SerialNumber.isPrinted(serial) && date != nil }
+
+  /// The style of `Backup.stamp`.
+  private static let stampStyle = Date.ISO8601FormatStyle(
+    dateSeparator: .omitted,
+    dateTimeSeparator: .standard,
+    timeSeparator: .omitted,
+    timeZoneSeparator: .omitted,
+    includingFractionalSeconds: false,
+    timeZone: .gmt
+  )
+}
+
 /// A restore that was begun on a device and is not known to have ended:
 /// which backup it was of. It names the backup and holds none of it.
 public struct RestoreRecord: Equatable, Sendable {
@@ -22,31 +66,18 @@ public struct RestoreRecord: Equatable, Sendable {
     self.crossUnitConfirmed = crossUnitConfirmed
   }
 
+  /// The backup the restore was begun with.
+  public var backup: BackupReference { BackupReference(serial: backupSerial, stamp: stamp) }
+
   /// When the backup was taken, as its stamp says; `nil` for a stamp that
   /// is not one.
-  public var date: Date? {
-    guard let date = try? Self.stampStyle.parse(stamp), date.formatted(Self.stampStyle) == stamp
-    else { return nil }
-    return date
-  }
+  public var date: Date? { backup.date }
 
   /// Whether the record names the stored backup `backup`.
-  public func names(_ backup: Backup) -> Bool {
-    backup.serial == backupSerial && backup.stamp == stamp
-  }
+  public func names(_ backup: Backup) -> Bool { self.backup.names(backup) }
 
   /// Whether the serial is in printed form and the stamp is a stamp.
-  var isWellFormed: Bool { SerialNumber.isPrinted(backupSerial) && date != nil }
-
-  /// The style of `Backup.stamp`.
-  private static let stampStyle = Date.ISO8601FormatStyle(
-    dateSeparator: .omitted,
-    dateTimeSeparator: .standard,
-    timeSeparator: .omitted,
-    timeZoneSeparator: .omitted,
-    includingFractionalSeconds: false,
-    timeZone: .gmt
-  )
+  var isWellFormed: Bool { backup.isWellFormed }
 }
 
 /// Remembers, for each device, the reports that were set without a save
@@ -65,7 +96,19 @@ public protocol PendingSaves: Sendable {
   var isDamaged: Bool { get }
   /// Replaces the reports recorded for `serial`; no reports removes their
   /// entry. The restore recorded for `serial` is left as it is.
-  func record(_ reports: Set<WriteStage>, for serial: String) throws(StoreError)
+  ///
+  /// `backup` is the backup taken before the write that leaves `reports`
+  /// unsaved. It is kept with the entry when the entry is new: one that
+  /// has reports already keeps what it has, a reference or none, since a
+  /// backup taken later is of a device that was written half already.
+  /// With the entry the reference goes.
+  func record(
+    _ reports: Set<WriteStage>, before backup: BackupReference?, for serial: String
+  ) throws(StoreError)
+  /// The backup taken before the write that left the reports of `serial`
+  /// unsaved; `nil` when none is on record, when nothing is unsaved, and
+  /// while the record `isDamaged`.
+  func backupBeforeUnsaved(for serial: String) -> BackupReference?
   /// The restore recorded for `serial`; `nil` when none is, and while the
   /// record `isDamaged`: what it held cannot be named then.
   func unfinishedRestore(for serial: String) -> RestoreRecord?
@@ -75,14 +118,25 @@ public protocol PendingSaves: Sendable {
   func recordRestore(_ restore: RestoreRecord?, for serial: String) throws(StoreError)
 }
 
+extension PendingSaves {
+  /// `record(_:before:for:)` without a backup to name.
+  public func record(_ reports: Set<WriteStage>, for serial: String) throws(StoreError) {
+    try record(reports, before: nil, for: serial)
+  }
+}
+
 /// The record as one small JSON file, written whole each time.
 ///
-/// The file is of format 2. A file of format 1, which had no restores, is
-/// read as one with none; whatever is written is format 2. A file of any
-/// other format does not load, and neither does one with an entry that is
-/// not as described here.
+/// The file is of format 3. A file of format 1, which had no restores,
+/// and one of format 2, whose entries were the reports alone, are read as
+/// what they say, with no backup named; whatever is written is format 3.
+/// A file of any other format does not load, and neither does one with an
+/// entry that is not as described here.
 public final class FilePendingSaves: PendingSaves {
-  private static let format = 2
+  private static let format = 3
+  /// The format before a write's backup was recorded: an entry of
+  /// `pending` is the list of its reports.
+  private static let formatWithoutBackups = 2
   /// The format before restores were recorded: `pending` alone.
   private static let formatWithoutRestores = 1
   /// The stages in the order they are written, with their names in the file.
@@ -90,10 +144,22 @@ public final class FilePendingSaves: PendingSaves {
     (.config, "config"), (.names, "names"),
   ]
 
-  /// `{"format":2,"pending":{"09090-10101":["config","names"]},"restores":
+  /// `{"format":3,"pending":{"09090-10101":{"backup":{"serial":"09090-10101",
+  /// "stamp":"20261123T000000Z"},"reports":["config","names"]}},"restores":
   /// {"09090-10101":{"backupSerial":"09090-10101","crossUnitConfirmed":false,
   /// "stamp":"20261123T000000Z"}}}`
   private struct File: Codable {
+    struct Entry: Codable {
+      struct Backup: Codable {
+        var serial: String
+        var stamp: String
+      }
+
+      var reports: [String]
+      /// Absent when no backup is named.
+      var backup: Backup?
+    }
+
     struct Restore: Codable {
       var backupSerial: String
       var stamp: String
@@ -102,14 +168,31 @@ public final class FilePendingSaves: PendingSaves {
     }
 
     var format: Int
+    var pending: [String: Entry]
+    var restores: [String: Restore]
+  }
+
+  /// What every format has: which one it is.
+  private struct Header: Decodable {
+    var format: Int
+  }
+
+  /// A file of format 1 or 2.
+  private struct EarlierFile: Decodable {
     var pending: [String: [String]]
     /// Absent from a file of format 1.
-    var restores: [String: Restore]?
+    var restores: [String: File.Restore]?
+  }
+
+  /// What is on record for one device as unsaved.
+  private struct Unsaved {
+    var reports: Set<WriteStage>
+    var backup: BackupReference?
   }
 
   /// What the file records, by device serial.
   private struct Record {
-    var pending: [String: Set<WriteStage>] = [:]
+    var pending: [String: Unsaved] = [:]
     var restores: [String: RestoreRecord] = [:]
   }
 
@@ -126,8 +209,12 @@ public final class FilePendingSaves: PendingSaves {
       // A file that does not load stays where it is until the next `record`
       // sets it aside. Until then nothing is known to be saved.
       guard let record = try? Self.load(file) else { return [.config, .names] }
-      return record.pending[serial] ?? []
+      return record.pending[serial]?.reports ?? []
     }
+  }
+
+  public func backupBeforeUnsaved(for serial: String) -> BackupReference? {
+    lock.withLock { _ in (try? Self.load(file))?.pending[serial]?.backup }
   }
 
   public func unfinishedRestore(for serial: String) -> RestoreRecord? {
@@ -141,9 +228,20 @@ public final class FilePendingSaves: PendingSaves {
   }
 
   /// A file that does not load is moved aside first, never overwritten.
-  public func record(_ reports: Set<WriteStage>, for serial: String) throws(StoreError) {
+  /// A backup whose serial or stamp is not in its printed form is refused
+  /// as `.malformed`, and nothing is written.
+  public func record(
+    _ reports: Set<WriteStage>, before backup: BackupReference?, for serial: String
+  ) throws(StoreError) {
+    if let backup, !backup.isWellFormed { throw .malformed("backup of \(backup.stamp)") }
     try change(serial) { record in
-      record.pending[serial] = reports.isEmpty ? nil : reports
+      guard !reports.isEmpty else {
+        record.pending[serial] = nil
+        return
+      }
+      // An entry that is there keeps what it names, also when that is nothing.
+      let named = record.pending[serial].map(\.backup) ?? backup
+      record.pending[serial] = Unsaved(reports: reports, backup: named)
     }
   }
 
@@ -185,8 +283,11 @@ public final class FilePendingSaves: PendingSaves {
         data = try encoder.encode(
           File(
             format: Self.format,
-            pending: record.pending.mapValues { stages in
-              Self.stageNames.filter { stages.contains($0.stage) }.map(\.name)
+            pending: record.pending.mapValues { unsaved in
+              File.Entry(
+                reports: Self.stageNames.filter { unsaved.reports.contains($0.stage) }
+                  .map(\.name),
+                backup: unsaved.backup.map { File.Entry.Backup(serial: $0.serial, stamp: $0.stamp) })
             },
             restores: record.restores.mapValues { restore in
               File.Restore(
@@ -218,32 +319,50 @@ public final class FilePendingSaves: PendingSaves {
       if isNoSuchFile(error), isKnownMissing(file) { return Record() }
       throw .io(error.localizedDescription)
     }
-    let decoded: File
+    // Each format in its own shape: an entry of `pending` is a list of
+    // reports up to format 2, and an object from format 3 on.
+    var pending: [String: (reports: [String], backup: BackupReference?)] = [:]
+    let restores: [String: File.Restore]
     do {
-      decoded = try JSONDecoder().decode(File.self, from: data)
+      switch try JSONDecoder().decode(Header.self, from: data).format {
+      case formatWithoutRestores:
+        // Whatever else it holds, a file of this format has no restores.
+        pending = try JSONDecoder().decode(EarlierFile.self, from: data).pending
+          .mapValues { ($0, nil) }
+        restores = [:]
+      case formatWithoutBackups:
+        let decoded = try JSONDecoder().decode(EarlierFile.self, from: data)
+        guard let recorded = decoded.restores else { throw StoreError.malformed("restores") }
+        pending = decoded.pending.mapValues { ($0, nil) }
+        restores = recorded
+      case format:
+        let decoded = try JSONDecoder().decode(File.self, from: data)
+        pending = decoded.pending.mapValues { entry in
+          (entry.reports, entry.backup.map { BackupReference(serial: $0.serial, stamp: $0.stamp) })
+        }
+        restores = decoded.restores
+      case let other:
+        throw StoreError.malformed("format \(other)")
+      }
+    } catch let error as StoreError {
+      throw error
     } catch {
       throw .malformed(String(describing: error))
     }
-    // A file of the format before restores has none, whatever else it holds.
-    let restores: [String: File.Restore]
-    switch decoded.format {
-    case formatWithoutRestores: restores = [:]
-    case format:
-      guard let recorded = decoded.restores else { throw .malformed("restores") }
-      restores = recorded
-    default: throw .malformed("format \(decoded.format)")
-    }
     var record = Record()
-    for (serial, names) in decoded.pending {
+    for (serial, entry) in pending {
       guard SerialNumber.isPrinted(serial) else { throw .malformed("serial \(serial)") }
       var stages: Set<WriteStage> = []
-      for name in names {
+      for name in entry.reports {
         guard let known = stageNames.first(where: { $0.name == name }) else {
-          throw .malformed("report \(name)")
+          throw .malformed("part \(name)")
         }
         stages.insert(known.stage)
       }
-      if !stages.isEmpty { record.pending[serial] = stages }
+      if let backup = entry.backup, !backup.isWellFormed {
+        throw .malformed("backup of \(serial)")
+      }
+      if !stages.isEmpty { record.pending[serial] = Unsaved(reports: stages, backup: entry.backup) }
     }
     for (serial, entry) in restores {
       guard SerialNumber.isPrinted(serial) else { throw .malformed("serial \(serial)") }
@@ -302,6 +421,7 @@ public final class FilePendingSaves: PendingSaves {
 /// The record held in memory, for a test or a preview: it ends with the process.
 public final class MemoryPendingSaves: PendingSaves {
   private let pending = Mutex<[String: Set<WriteStage>]>([:])
+  private let backups = Mutex<[String: BackupReference]>([:])
   private let restores = Mutex<[String: RestoreRecord]>([:])
 
   public init() {}
@@ -312,8 +432,30 @@ public final class MemoryPendingSaves: PendingSaves {
     pending.withLock { $0[serial] ?? [] }
   }
 
+  public func record(
+    _ reports: Set<WriteStage>, before backup: BackupReference?, for serial: String
+  ) {
+    let isNew = pending.withLock { pending in
+      let isNew = pending[serial] == nil
+      pending[serial] = reports.isEmpty ? nil : reports
+      return isNew
+    }
+    backups.withLock { backups in
+      if reports.isEmpty {
+        backups[serial] = nil
+      } else if isNew {
+        backups[serial] = backup
+      }
+    }
+  }
+
+  public func backupBeforeUnsaved(for serial: String) -> BackupReference? {
+    backups.withLock { $0[serial] }
+  }
+
+  /// As the protocol's, and it cannot fail here.
   public func record(_ reports: Set<WriteStage>, for serial: String) {
-    pending.withLock { $0[serial] = reports.isEmpty ? nil : reports }
+    record(reports, before: nil, for: serial)
   }
 
   public func unfinishedRestore(for serial: String) -> RestoreRecord? {

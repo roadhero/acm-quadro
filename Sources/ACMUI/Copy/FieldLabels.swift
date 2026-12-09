@@ -86,6 +86,7 @@ public enum FieldLabels {
     switch page {
     case .fan(let index): fan(index)
     case .sensors: "Sensors"
+    case .lighting: "Lighting"
     case .device: "Device"
     }
   }
@@ -154,15 +155,17 @@ struct Wording {
       signed(
         raw % 100 == 0 ? String(raw / 100) : FieldFormat.temperature.string(raw, locale: locale))
     }
-    return "\(span(range, text(range.lowerBound), text(range.upperBound))) "
-      + (isSpoken ? "degrees Celsius" : "°C")
+    let bounds = span(range, text(range.lowerBound), text(range.upperBound))
+    return isSpoken ? "\(bounds) degrees Celsius" : ShownNumber.with(bounds, "°C")
   }
 
   /// "0–100 %" or "0 to 100 percent".
-  var percentRange: String { "\(span(0...100, "0", "100")) \(isSpoken ? "percent" : "%")" }
+  var percentRange: String { isSpoken
+      ? "\(span(0...100, "0", "100")) percent"
+      : ShownNumber.with(span(0...100, "0", "100"), "%") }
 
   /// "0 %" or "0 percent".
-  var zeroPercent: String { isSpoken ? "0 percent" : "0 %" }
+  var zeroPercent: String { isSpoken ? "0 percent" : "0\u{00A0}%" }
 
   /// A value said in passing at the end of a clause: " (90 %)" or
   /// ", 90 percent".
@@ -186,7 +189,7 @@ struct Wording {
     guard let unit = isSpoken ? Self.spokenUnit(of: field) : FieldLabels.unit(field) else {
       return number
     }
-    return "\(number) \(unit)"
+    return isSpoken ? "\(number) \(unit)" : ShownNumber.with(number, unit)
   }
 
   /// The unit as it is spoken; `nil` for a field without one.

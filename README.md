@@ -6,7 +6,7 @@ ACM is an unofficial macOS configurator for the Aqua Computer QUADRO fan control
 
 ## Status
 
-- Version 0.1.1. Early software; see [`CHANGELOG.md`](./CHANGELOG.md).
+- Version 0.1.2. Early software; see [`CHANGELOG.md`](./CHANGELOG.md).
 - Tested on hardware, on one unit with firmware 1034: reading; writing and writing back a setting; persistence across a power cycle; restore; and, with a fan and a temperature sensor connected, writing a fan's mode, its curve and names, after which the fan followed the sensor through the written curve.
 - Not yet shown: every other setting, any other unit, any other firmware.
 - With no flags the app runs on a simulated demo device and touches no hardware.
@@ -65,6 +65,8 @@ The app does not know what is connected to a channel. It warns, and it still wri
 
 In that folder, `Backups/<serial>/<stamp>/` holds one backup of a device: `config.bin`, `names.bin` and `info.json`. On real hardware, `Logs/<launch>/<serial>/` holds every exchange with a device: a numbered `.bin` file each, and one line each in `log.txt`.
 
+Going back to an older version is not supported. The app's own record of an unfinished write or restore (`pending.json` in that folder) is not interchangeable between versions: once 0.1.2 has written it, 0.1.1 does not read it. Version 0.1.2 reads what 0.1.1 wrote. Backups have the same format in both versions.
+
 ### Recovery
 
 If the app cannot put a device right, the way to recover it is the vendor's own Windows software. Have a machine with it at hand before the first write.
@@ -83,7 +85,7 @@ The package also builds `quadro-bench`, an engineering tool with fewer safeguard
 
 **What ACM does to limit harm.** Before any write it reads the device, validates it and stores a backup. It shows a review of every change and warns about a setting that can stop a fan. It reads the device back after writing, and it can restore the backup. It has a read-only mode. It runs on a simulated demo device unless it is started with an explicit hardware flag. These steps reduce the risk. They do not remove it.
 
-**What has been tested.** Version 0.1.1 is early software. Tested on hardware, on one unit with firmware 1034: reading; writing and writing back a setting; persistence across a power cycle; restore; and, with a fan and a temperature sensor connected, writing a fan's mode, its curve and names, after which the fan followed the sensor through the written curve. Not yet shown: every other setting, any other unit, any other firmware.
+**What has been tested.** Version 0.1.2 is early software. Tested on hardware, on one unit with firmware 1034: reading; writing and writing back a setting; persistence across a power cycle; restore; and, with a fan and a temperature sensor connected, writing a fan's mode, its curve and names, after which the fan followed the sensor through the written curve. Not yet shown: every other setting, any other unit, any other firmware.
 
 **No warranty.** ACM is provided "as is", without warranty of any kind, under the [MIT licence](./LICENSE). You use it at your own risk.
 

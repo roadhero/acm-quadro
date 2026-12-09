@@ -19,17 +19,20 @@ struct EmptyStateModel: Equatable {
   /// `nil` for a device that was read, whose page shows instead. `device`
   /// is the one the window shows; `hasContent` is whether its draft holds
   /// settings. A device that is read by its state and holds none is shown
-  /// as one being read.
+  /// as one being read. One that is being read and holds settings, read
+  /// again after it was attached anew, keeps its page: replacing the page
+  /// for the length of a read would lose its place, its keyboard focus
+  /// and what was being typed.
   static func make(device: DeviceFacts?, hasContent: Bool) -> EmptyStateModel? {
     guard let device else { return connect }
     switch device.state {
     case .unreadable(let reason):
       return EmptyStateModel(
         symbol: Symbols.warning, title: "This QUADRO could not be read",
-        text: text(reason), detail: "\(device.serial) · \(detail(reason))", action: readAgain)
-    case .connecting:
-      return reading
-    case .inSync, .draftPending, .writing, .verifyFailed, .writeIncomplete, .offline:
+        // And what can put settings back when this app cannot.
+        text: text(reason) + " " + WayOutCopy.unreadableAgain, detail: "\(device.serial) · \(detail(reason))", action: readAgain)
+    case .connecting, .inSync, .draftPending, .writing, .verifyFailed, .writeIncomplete,
+      .offline:
       return hasContent ? nil : reading
     }
   }

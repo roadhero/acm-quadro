@@ -146,7 +146,7 @@ enum AutoSetupCopy {
     case .powerRangeInverted:
       return "Curve start controller output must not exceed curve end controller output."
     case .powerOutOfRange:
-      return "Controller outputs must be from 0 to 100 %."
+      return "Controller outputs must be from 0 to 100\u{00A0}%."
     case .temperatureOutOfField:
       // The limits a field's own refusal gives.
       let field = AutoSetupForm.Field.minTemperature.curveField(fan: fan)

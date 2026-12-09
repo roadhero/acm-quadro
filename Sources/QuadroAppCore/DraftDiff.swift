@@ -9,6 +9,17 @@ public struct DraftContent: Equatable, Sendable {
     self.config = config
     self.names = names
   }
+
+  /// What a draft holds of a config report and a name table: the fields a
+  /// draft has. The lighting is left out, since no field of the draft
+  /// reaches it: a write of this content then takes the lighting bytes from
+  /// the device as it is read for that write, and a draft that is kept
+  /// across a read cannot put older lighting back.
+  public init(reading config: ConfigBlob, names: NameTable) {
+    var fields = config.decode()
+    fields.lighting = nil
+    self.init(config: fields, names: names)
+  }
 }
 
 extension FieldID {

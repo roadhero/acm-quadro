@@ -185,14 +185,17 @@ public struct CommandAvailability: Equatable, Sendable {
   public static func make(
     facts: DeviceFacts?, page: Page?, draft: DraftFacts?, chartFocused: Bool, hasSheet: Bool,
     selectedBackup: Bool, presets: [String], editing: Editing, backupHasFile: Bool,
-    showsCurve: Bool, popover: PopoverRoute?
+    showsCurve: Bool, popover: PopoverRoute?, offersLighting: Bool = LightingPageOffer.isOn
   ) -> CommandAvailability {
     // A device whose settings were read has pages, a draft and a header.
+    // One that is being read has them when it was read before: its draft
+    // facts are given only for a draft that holds settings.
     var read: (facts: DeviceFacts, page: Page, draft: DraftFacts)?
     if let facts, let page, let draft {
       switch facts.state {
-      case .connecting, .unreadable: break
-      case .inSync, .draftPending, .writing, .verifyFailed, .writeIncomplete, .offline:
+      case .unreadable: break
+      case .connecting, .inSync, .draftPending, .writing, .verifyFailed, .writeIncomplete,
+        .offline:
         read = (facts, page, draft)
       }
     }
@@ -224,8 +227,15 @@ public struct CommandAvailability: Equatable, Sendable {
     // Read-only no review of a write or a restore opens: the two items
     // that ask for one cannot be chosen. Everything else is as ever.
     let isReadOnly = facts?.isReadOnly ?? false
+    // No review opens while the device is read again.
     let canWrite =
       edits && !isWriting && !(read?.draft.hasBlocks ?? true) && hasWork && !isReadOnly
+      && facts?.state != .connecting && !(facts?.isReadingAgain ?? false)
+      // Nor for a draft set against readings that stopped arriving.
+      && !(read.map {
+        $0.facts.readingsHoldTheDraftsWrite(
+          draftIsDirty: $0.draft.isDirty, hasPendingEdit: editing.hasTypedText)
+      } ?? false)
     // The Device page's own rules: only restoring needs the device, and
     // while a write runs nothing there takes input.
     let backups = BackupAvailability.make(
@@ -270,7 +280,7 @@ public struct CommandAvailability: Equatable, Sendable {
 
     // View: the pages of the device showing, in the sidebar's order.
     let view = [
-      SidebarModel.pages.enumerated().map { index, page in
+      SidebarModel.pages(offersLighting: offersLighting).enumerated().map { index, page in
         item(.page(page), FieldLabels.page(page), Shortcut(Character(String(index + 1))), hasPage)
       },
       [

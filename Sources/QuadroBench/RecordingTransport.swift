@@ -13,6 +13,9 @@ import QuadroKit
 /// line and no file; a set that failed keeps the bytes it tried to send.
 public actor RecordingTransport: QuadroTransport {
   public static let csvFile = "status.csv"
+  /// The event of a set of the config that was begun and threw: it was
+  /// not answered, and may have reached the device all the same.
+  public static let unansweredSet = "set-unanswered"
 
   /// The file of exchange `number`: `kind` is `get`, `set` or `out`.
   public static func exchangeFile(_ number: Int, _ kind: String, id: UInt8) -> String {
@@ -90,10 +93,14 @@ public actor RecordingTransport: QuadroTransport {
   }
 
   public func setFeatureReport(_ bytes: [UInt8]) async throws {
-    try await send(bytes, kind: "set", name: "SET feature") {
+    let isNames = bytes.first == Report.names
+    try await send(
+      bytes, kind: "set", name: "SET feature",
+      unanswered: isNames ? "set-names-unanswered" : Self.unansweredSet
+    ) {
       try await self.base.setFeatureReport(bytes)
     }
-    mark(bytes.first == Report.names ? "set-names" : "set")
+    mark(isNames ? "set-names" : "set")
   }
 
   public func setOutputReport(_ bytes: [UInt8]) async throws {
@@ -117,7 +124,8 @@ public actor RecordingTransport: QuadroTransport {
   /// a device back among them: stopping those would leave the device worse
   /// off than a missing file does.
   private func send(
-    _ bytes: [UInt8], kind: String, name: String, _ transfer: () async throws -> Void
+    _ bytes: [UInt8], kind: String, name: String, unanswered: String? = nil,
+    _ transfer: () async throws -> Void
   ) async throws {
     exchanges += 1
     let id = bytes.first ?? 0
@@ -139,6 +147,8 @@ public actor RecordingTransport: QuadroTransport {
       try await transfer()
     } catch {
       await logEnd(what, began: began, error: error)
+      // Begun and not answered: the device may have taken it all the same.
+      if let unanswered { mark(unanswered) }
       throw error
     }
     await logEnd(what, began: began, error: nil)

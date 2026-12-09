@@ -42,7 +42,7 @@ private enum Layout {
 
 /// The byte changes of one `apply`, collected and range-checked before any
 /// of them is made.
-private struct FieldWrites {
+struct FieldWrites {
   var words: [(offset: Int, value: UInt16)] = []
   var bytes: [(offset: Int, value: UInt8)] = []
 
@@ -59,6 +59,13 @@ private struct FieldWrites {
     }
     words.append((offset, UInt16(bitPattern: raw)))
   }
+
+  mutating func byte(_ value: Int, at offset: Int, _ field: String) throws(ApplyError) {
+    guard let raw = UInt8(exactly: value) else {
+      throw .valueDoesNotFit(field: field, value: value)
+    }
+    bytes.append((offset, raw))
+  }
 }
 
 extension ConfigBlob {
@@ -67,12 +74,14 @@ extension ConfigBlob {
       sensorOffsets: (0..<Layout.channels).map { Int(bytes.sbe16(Layout.sensorOffset($0))) },
       fans: (0..<Layout.channels).map {
         FanChannel(setup: decodeSetup($0), controller: decodeController($0))
-      }
+      },
+      lighting: decodeLighting()
     )
   }
 
   /// Writes the mapped fields of `config` onto this blob and reseals it.
-  /// Every other byte, including flag bits 2–7 of each fan, is kept.
+  /// Every other byte, including flag bits 2–7 of each fan, is kept. So are
+  /// the lighting bytes when `config.lighting` is `nil`.
   ///
   /// Counts are checked first, then the range of every value; on a throw
   /// the blob is unchanged.
@@ -86,6 +95,9 @@ extension ConfigBlob {
     for (fan, channel) in config.fans.enumerated() {
       try collect(channel.setup, fan: fan, into: &writes)
       try Self.collect(channel.controller, fan: fan, into: &writes)
+    }
+    if let lighting = config.lighting {
+      try collect(lighting, into: &writes)
     }
 
     patch { patched in
@@ -149,6 +161,9 @@ extension ConfigBlob {
       try check(
         curve.temperatures.count, Layout.curvePoints, "fans[\(fan)].controller.curve.temperatures")
       try check(curve.outputs.count, Layout.curvePoints, "fans[\(fan)].controller.curve.outputs")
+    }
+    if let lighting = config.lighting {
+      try checkCounts(lighting)
     }
   }
 

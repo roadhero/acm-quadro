@@ -58,21 +58,38 @@ public struct StatusRowModel: Equatable, Sendable {
   /// read, the row says that the save was not confirmed, and of a device
   /// that is attached and read that it may lose what was written. With a record of unconfirmed saves that
   /// could not be read it says that, and asserts no save.
-  public static func saveNotConfirmed(_ device: DeviceFacts) -> StatusRowModel? {
+  ///
+  /// After a relaunch the record may name the backup taken before that
+  /// write. "Restore Backup…" is offered for it, and the row names its
+  /// date, only while the store has that backup and the session can write:
+  /// not read-only, and the device attached and read. A backup the record
+  /// names and the store no longer has is said to be gone, with no button.
+  public static func saveNotConfirmed(
+    _ device: DeviceFacts, locale: Locale = .autoupdatingCurrent,
+    timeZone: TimeZone = .autoupdatingCurrent
+  ) -> StatusRowModel? {
     guard device.saveNotConfirmed else { return nil }
+    let canWrite = device.isRead && !device.isReadOnly
+    let onRecord = canWrite ? device.backupOnRecordDate : nil
     let text: String
     if let said = FailureCopy.rowSentence(of: device.saveStanding, isRead: device.isRead) {
       text = said
     } else if device.pendingRecordUnreadable {
       text = FailureCopy.pendingRecordUnreadable(device.unsavedReports)
+    } else if let onRecord {
+      text = DeviceStateCopy.unconfirmedSaveWithBackup(
+        date: ReviewModel.dateAndTime(onRecord, locale: locale, timeZone: timeZone),
+        isRead: device.isRead)
     } else {
       text =
         "The last write may not be in permanent memory"
         + (device.isRead ? ", so the device may lose it when it next loses power." : ".")
+        + (device.backupGoneDate == nil ? "" : " " + DeviceStateCopy.backupBeforeThatWriteGone)
     }
     return StatusRowModel(
       tone: .warning, head: "Save not confirmed.", text: text,
-      actions: device.hasAutomaticBackup ? [.writeAgain, .restoreAutomaticBackup] : [.writeAgain])
+      actions: device.hasAutomaticBackup || onRecord != nil
+        ? [.writeAgain, .restoreAutomaticBackup] : [.writeAgain])
   }
 
   /// The row about the device that stands above its pages: about a restore
@@ -84,7 +101,8 @@ public struct StatusRowModel: Equatable, Sendable {
   public static func deviceRow(
     _ device: DeviceFacts, locale: Locale, timeZone: TimeZone
   ) -> StatusRowModel? {
-    unfinishedRestore(device, locale: locale, timeZone: timeZone) ?? saveNotConfirmed(device)
+    unfinishedRestore(device, locale: locale, timeZone: timeZone)
+      ?? saveNotConfirmed(device, locale: locale, timeZone: timeZone)
   }
 
   /// The row about a restore that was begun on the device and not finished,
@@ -133,11 +151,13 @@ public struct StatusRowModel: Equatable, Sendable {
     switch device.state {
     case .offline:
       return offline(device, locale: locale, timeZone: timeZone)
-    case .connecting:
+    case .connecting where content == nil:
       return reading
     case .unreadable:
       return StatusRowModel(tone: .blocked, text: "The device could not be read.")
-    case .inSync, .draftPending, .writing, .verifyFailed, .writeIncomplete:
+    // Read again with its page on show: the row goes on saying what it
+    // said. That it is being read is the header's second line.
+    case .connecting, .inSync, .draftPending, .writing, .verifyFailed, .writeIncomplete:
       break
     }
     // Read, by its state, yet without content: nothing can be said of the page.
@@ -145,7 +165,7 @@ public struct StatusRowModel: Equatable, Sendable {
 
     var row = primary(
       page: page, device: device, issues: issues, content: content, notice: notice, live: live,
-      locale: locale, deviceContent: deviceContent ?? content)
+      locale: locale, timeZone: timeZone, deviceContent: deviceContent ?? content)
     if let block = issues.first(where: {
       $0.severity == .block && !IssueCopy.belongs($0, to: page)
     }) {
@@ -180,7 +200,8 @@ public struct StatusRowModel: Equatable, Sendable {
 
   private static func primary(
     page: Page, device: DeviceFacts, issues: [DraftIssue], content: DraftContent,
-    notice: PageNotice?, live: StatusReport?, locale: Locale, deviceContent: DraftContent?
+    notice: PageNotice?, live: StatusReport?, locale: Locale, timeZone: TimeZone,
+    deviceContent: DraftContent?
   ) -> StatusRowModel {
     if case .refused(let sentence, let ofTypedValue) = notice {
       return StatusRowModel(
@@ -218,6 +239,11 @@ public struct StatusRowModel: Equatable, Sendable {
       return row
     }
 
+    // Nothing is wrong on the page, and its readings are not the
+    // device's of now: that is said where "no problems" would be.
+    if let stopped = device.readingsRefusal(locale: locale, timeZone: timeZone) {
+      return StatusRowModel(tone: .warning, text: stopped)
+    }
     let canBeWritten =
       device.state == .draftPending && device.changeCount > 0
       && !issues.contains { $0.severity == .block }
@@ -242,10 +268,10 @@ public struct StatusRowModel: Equatable, Sendable {
     // Observed, cause not established: "may".
     let fans = deviceContent?.config.fans ?? []
     if fans.indices.contains(fan), fans[fan].setup.startBoost {
-      text += " With start boost on, the device may then show 100 %."
+      text += " With start boost on, the device may then show 100\u{00A0}%."
     }
     let power = ReadingFormat.power(reading.power, locale: locale)
     return StatusRowModel(
-      tone: .neutral, head: "0 rpm and 0 A at \(power) % fan power.", text: text)
+      tone: .neutral, head: "0\u{00A0}rpm and 0\u{00A0}A at \(power)\u{00A0}% fan power.", text: text)
   }
 }
