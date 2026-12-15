@@ -72,9 +72,12 @@ public struct WriteSheetModel: Equatable, Sendable {
   /// that is what is actually sent: a names-only write is one pass.
   /// `saveDelay` is the wait before the save of the environment the device
   /// is written with; without one, the delay an environment starts with.
+  /// `changedLighting`: the write changed the lighting. Done, the sheet
+  /// then says that the app cannot see the LEDs; while the write runs it
+  /// says nothing of the strip.
   public static func make(
     plan: WritePlan, progress: WriteProgress?, done: Bool, label: String? = nil,
-    saveDelay: Duration = AppEnvironment.defaultSaveDelay
+    saveDelay: Duration = AppEnvironment.defaultSaveDelay, changedLighting: Bool = false
   ) -> WriteSheetModel {
     let count = plan.passes.count
     let current = progress.flatMap { plan.passes.firstIndex(of: $0.report) }
@@ -118,7 +121,9 @@ public struct WriteSheetModel: Equatable, Sendable {
     let device = if let label, !label.isEmpty { "“\(label)”" } else { "the QUADRO" }
     let paragraphs: [String]
     if done {
-      paragraphs = ["After saving, the device read back exactly what was written."]
+      paragraphs =
+        ["After saving, the device read back exactly what was written."]
+        + (changedLighting ? [LightingCopy.cannotSeeTheLEDs] : [])
     } else {
       paragraphs = [
         "Keep the QUADRO connected: the write cannot be interrupted."

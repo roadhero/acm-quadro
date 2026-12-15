@@ -10,6 +10,9 @@ public enum DemoError: Error, Equatable {
   case invalidSerial(String)
   /// Outside 0...65535, the firmware field of the status report.
   case invalidFirmware(Int)
+  /// The demo's lighting or one of its zone names does not fit the
+  /// bundled files; the payload says what.
+  case invalidLighting(String)
 }
 
 /// A simulated QUADRO for running the app without hardware.
@@ -38,14 +41,41 @@ public enum DemoDevice {
     return (config, names)
   }
 
-  /// A simulator holding the bundled config and names. Everything
+  /// What the demo device has: the bundled config and names with the
+  /// demo's lighting and its zone names laid over them. The bundled files
+  /// themselves are `baseline()`.
+  public static func content() throws(DemoError) -> (config: ConfigBlob, names: NameTable) {
+    var (config, names) = try baseline()
+    var decoded = config.decode()
+    guard let stored = decoded.lighting else {
+      throw .invalidLighting("the bundled settings have no lighting")
+    }
+    decoded.lighting = try DemoLighting.lighting(over: stored)
+    do {
+      try config.apply(decoded)
+    } catch {
+      throw .invalidLighting(String(describing: error))
+    }
+    for (zone, name) in DemoLighting.zoneNames.enumerated() {
+      do {
+        try names.setName(name, slot: NameTable.zoneSlot(zone))
+      } catch {
+        throw .invalidLighting("zone name \(zone + 1): \(error)")
+      }
+    }
+    return (config, names)
+  }
+
+  /// A simulator holding the bundled config and names, or with
+  /// `withDemoLighting` those of `content()`. Everything
   /// `SimulatedQuadro.init` would trap on is checked here first and thrown
   /// instead.
   public static func make(
     serial: String = DemoDevice.serial,
-    firmware: Int = DeviceSnapshot.verifiedFirmware
+    firmware: Int = DeviceSnapshot.verifiedFirmware,
+    withDemoLighting: Bool = false
   ) throws(DemoError) -> SimulatedQuadro {
-    let baseline = try baseline()
+    let baseline = try withDemoLighting ? content() : baseline()
     // The status report holds each half of the serial, and the firmware, in 16 bits.
     guard SerialNumber.isPrinted(serial),
       serial.split(separator: "-").allSatisfy({ UInt16($0) != nil })
@@ -60,9 +90,12 @@ public enum DemoDevice {
       firmware: firmware)
   }
 
-  /// A provider with one demo device attached.
+  /// A provider with one demo device attached: the one the app shows,
+  /// with the demo's lighting.
   public static func provider() throws(DemoError) -> SimulatedDeviceProvider {
-    SimulatedDeviceProvider([AttachedDevice(id: serial, transport: try make())])
+    SimulatedDeviceProvider([
+      AttachedDevice(id: serial, transport: try make(withDemoLighting: true))
+    ])
   }
 
   /// The directory SwiftPM builds for this target's resources.

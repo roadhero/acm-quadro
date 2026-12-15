@@ -11,7 +11,7 @@ extension Array where Element == FieldChange {
       switch change.field {
       case .fan(let fan, .curveTemperature), .fan(let fan, .curveOutput):
         if fansWithChangedCurve.insert(fan).inserted { count += 1 }
-      case .fan, .sensorOffset, .sensorName:
+      case .fan, .sensorOffset, .sensorName, .strip, .light:
         count += 1
       }
     }

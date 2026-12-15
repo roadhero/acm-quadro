@@ -122,9 +122,13 @@ import SwiftUI
     exit(EXIT_SUCCESS)
   }
 
-  /// Loads the demo device and runs one write and one restore on it,
-  /// without a window, a file or a wait: `DemoCheck`. Each step is printed
-  /// as it passes; the first that fails ends the launch with its name.
+  /// Loads the demo device and runs `DemoCheck` on it, without a window, a
+  /// file or a wait: a write and a restore, the same with a fault that has
+  /// to be found, the same with the demo's lighting, and then a lighting
+  /// write, a names write and a refused write. It also requires that the
+  /// build offers the Lighting page and carries the factory lighting.
+  /// Each step of every run is printed as it passes; the first that fails
+  /// ends the launch with its name.
   private static func checkDemo() -> Never {
     _ = demoProvider()
     print("demo device loaded")
@@ -134,6 +138,17 @@ import SwiftUI
     } catch {
       stop("ACM: the demo device did not load: \(error)", EXIT_FAILURE)
     }
+    // What the bundle has to bring besides the code: the lighting page it
+    // offers, and the lighting a QUADRO is delivered with.
+    guard LightingPageOffer.isOn else {
+      stop("ACM: the demo check failed: this build does not offer the Lighting page", EXIT_FAILURE)
+    }
+    do {
+      let factory = try FactoryLighting.preset()
+      print("factory lighting loaded: \(factory.bytes.count) bytes")
+    } catch {
+      stop("ACM: the demo check failed: the factory lighting did not load: \(error)", EXIT_FAILURE)
+    }
     Task.detached {
       if let failure = await DemoCheck.run(on: device, log: { print($0) }) {
         stop("ACM: the demo check failed at \(failure.step): \(failure.reason)", EXIT_FAILURE)
@@ -142,10 +157,32 @@ import SwiftUI
       guard let faulty = try? DemoDevice.make() else {
         stop("ACM: the demo device did not load a second time", EXIT_FAILURE)
       }
-      if let failure = await DemoCheck.runCatchingAnIgnoredSet(on: faulty, log: { _ in }) {
+      print("with a set the device ignores:")
+      if let failure = await DemoCheck.runCatchingAnIgnoredSet(
+        on: faulty, log: { print("  \($0)") })
+      {
         stop("ACM: the demo check failed at \(failure.step): \(failure.reason)", EXIT_FAILURE)
       }
-      print("caught: a set the device ignored was found by the read-back")
+      // And once on the device the app shows: the same write and restore
+      // with the demo's lighting in the settings.
+      guard let shown = try? DemoDevice.make(withDemoLighting: true) else {
+        stop("ACM: the demo device did not load with its lighting", EXIT_FAILURE)
+      }
+      print("with the demo's lighting:")
+      if let failure = await DemoCheck.run(on: shown, log: { print("  \($0)") }) {
+        stop(
+          "ACM: the demo check failed with the demo's lighting at \(failure.step):"
+            + " \(failure.reason)", EXIT_FAILURE)
+      }
+      // And on that device what the write above leaves out: a write that
+      // changes the lighting, a write of the names, and a write that has
+      // to be refused.
+      print("the lighting, the names and a refused write:")
+      if let failure = await DemoCheck.runLightingAndNames(on: shown, log: { print("  \($0)") }) {
+        stop(
+          "ACM: the demo check failed at \(failure.step) of the lighting and the names:"
+            + " \(failure.reason)", EXIT_FAILURE)
+      }
       print("demo check passed")
       exit(EXIT_SUCCESS)
     }

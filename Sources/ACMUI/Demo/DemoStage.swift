@@ -770,7 +770,12 @@ public struct DemoStageView: View {
   @ViewBuilder private var surface: some View {
     switch session.scenario.surface {
     case .app: RootView(root: session.root, accommodations: session.accommodations)
-    case .gallery(let page): ComponentGallery(page: page)
+    case .gallery(let page):
+      if LightingGallery.pages.contains(page) {
+        LightingGallery()
+      } else {
+        ComponentGallery(page: page)
+      }
     }
   }
 }

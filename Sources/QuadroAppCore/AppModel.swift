@@ -54,12 +54,23 @@ public enum ForgetRefusal: Equatable, Sendable {
   /// Empty again once a list has every serial once.
   public private(set) var serialsListedMoreThanOnce: [String] = []
   public let labels: DeviceLabels
+  /// How many LEDs the strip of each device is said to have.
+  public let stripLengths: StripLengths
   public let presets: FanPresetLibrary
+  public let lightPresets: LightPresetLibrary
   public let backups: BackupLibrary
   public let proven: ProvenRegistry
 
   private let provider: any QuadroDeviceProvider
   private let environment: AppEnvironment
+  /// Whether a restore of `backup` onto the unit it was taken from is on
+  /// record as begun and not ended, whether or not that unit was connected
+  /// in this run. A restore of it onto another unit is known only to that
+  /// unit's model (`DeviceModel.holdsBackupOfRestoreOnRecord`).
+  public func ownRestoreOnRecordNames(_ backup: Backup) -> Bool {
+    environment.pendingSaves.unfinishedRestore(for: backup.serial)?.names(backup) ?? false
+  }
+
   /// The app was started read-only: no device of this run is written.
   public var isReadOnly: Bool { environment.isReadOnly }
 
@@ -67,8 +78,11 @@ public enum ForgetRefusal: Equatable, Sendable {
     self.provider = provider
     self.environment = environment
     self.labels = DeviceLabels(file: environment.directories.labelsFile)
+    self.stripLengths = StripLengths(file: environment.directories.stripLengthsFile)
     self.presets = FanPresetLibrary(
       directory: environment.directories.presets, now: environment.now)
+    self.lightPresets = LightPresetLibrary(
+      directory: environment.directories.lightPresets, now: environment.now)
     self.backups = BackupLibrary(environment: environment)
     self.proven = .current
   }

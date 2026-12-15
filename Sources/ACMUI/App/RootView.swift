@@ -155,7 +155,9 @@ public struct RootView: View {
     // Back to the review, with nothing sent: as its Cancel.
     case .firstWriteNotice: .cancelNotice
     case .writing(let serial, _): serial == writtenSerial ? .closeWritten : .stay
-    case .savePreset, .renamePreset, .deletePreset, nil: .close
+    case .savePreset, .renamePreset, .deletePreset, .saveLightPreset, .renameLightPreset,
+      .deleteLightPreset, nil:
+      .close
     }
   }
 
@@ -190,6 +192,8 @@ public struct RootView: View {
       FirstWriteNoticeSheet(serial: serial)
     case .savePreset, .renamePreset, .deletePreset:
       if let route = root.window.sheet { PresetSheets(route: route) }
+    case .saveLightPreset, .renameLightPreset, .deleteLightPreset:
+      if let route = root.window.sheet { LightPresetSheets(route: route) }
     case nil:
       EmptyView()
     }

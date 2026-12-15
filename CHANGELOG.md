@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.2.0 - 2026-12-15
+
+Lighting for the LED strip of a QUADRO that runs on its own. It has been tried on the simulated demo device only: no lighting setting has been written to an LED strip, and every lighting setting is marked "Not yet confirmed". This release is source only: build the app with the steps in the README.
+
+Added:
+
+- A Lighting page, between Sensors and Device: the strip's switch and brightness, eight zones with their LED ranges, the 19 effects that need no computer with their settings and colours, effects that follow one of the device's sensors, and a preview that imitates the strip. The sidebar says "Off", "No zones" or how many zones are in use.
+- A Lighting menu: Play Preview (⌥⌘P), Next Zone (⌘]), Previous Zone (⌘[), Move Zone Up (⌥⌘↑), Move Zone Down (⌥⌘↓), Set Up Zone, Remove Zone, and the lighting presets.
+- Lighting presets, with "Factory lighting" built in. A preset is the whole lighting and the eight zone names.
+- Lighting changes are written by "Write to Device…" together with the fan settings, after the same review. Nothing reaches the strip while a control is moved.
+- The review lists lighting changes by zone and counts them as a person does: a changed effect, a run of LEDs, a colour, a colour list and a sensor's curve are one row each. A colour is shown with its swatch, and a changed effect opens to the settings the new effect starts with.
+- Before the first write or restore that changes the lighting the notice is shown once more, with a line about the lighting. After such a write the app says that it cannot see the LEDs, and after a save that was not confirmed that the lights may still show the settings from before.
+- The demo device has a lighting of four zones on a strip of 60 LEDs.
+- A lighting preset file or a strip-lengths file that cannot be read is said on the Device page.
+- A stored effect or source the app has no name for is said on the page and kept as it is.
+- What is done to a zone and a lighting preset applied are said once to assistive technology. While a zone or one of its handles is dragged, a caption under its bar says its LEDs and their count; with Differentiate Without Colour a bar carries its zone's number.
+- The three sliders of the colour popover are tracks that show their colours and take a drag and the arrow keys.
+- `--check-demo` also runs a write that changes the lighting with its restore, a write of the names and a write that has to be refused.
+
+Changed:
+
+- The Device page is on ⌘7. ⌘6 is now Lighting.
+- A curve point moved on the chart stops at the last temperature its field takes.
+- The review of "Restore Backup…" says what going back does with the draft: that unwritten changes are kept, how many will be discarded, or that the restore that was not finished is abandoned.
+- In the preview an unlit LED has a dashed outline, and a lit LED whose colour is close to the card's is outlined.
+- In the review a colour stands as swatch then hex on one line, and the count of a colour list, of steps or of parts has a row of its own.
+- A value the app only carries is shown in the review as "value 217".
+
+Fixed:
+
+- A draft that took up the settings of another unit's backup, without the question about another unit being answered, is not written after an edit: the app asks first.
+- The review of a draft is held while the device's readings have stopped.
+- A number typed into "LEDs on the strip" is entered before the page is left or the app quits.
+- The question before deleting the backup of a restore that was not finished says that the restore can then be finished only until the app quits, or, where nothing can be sent, that it cannot be finished.
+- A row of the Zones card fits its column, a zone's handle is offered only at an end that lies on the strip, and a step's row says its name once.
+- `quadro-bench ladder strip` and `ladder chart` send nothing to a device that changed between their two reads.
+
+Known limits:
+
+- Lighting has not been tested on an LED strip, and the layout of its settings is not confirmed.
+- Which of two zones shows where they overlap is not known. The app says the upper one should, and marks it.
+- The app cannot see the LEDs. After a write that changes the lighting, look at the strip.
+- An effect that needs a computer to feed it is named and kept as it is. It is not offered.
+- No download: the app is built from source and is ad-hoc signed.
+
 ## 0.1.2 - 2026-12-09
 
 The window says more of what the app knows, and a page keeps still while its device is read. This release is source only: build the app with the steps in the README.

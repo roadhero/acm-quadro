@@ -95,6 +95,15 @@ public struct DeviceFacts: Equatable, Sendable {
   /// which the "Save not confirmed" row says too. The flows know it
   /// (`FlowController.saveStanding`): facts made without them say nothing.
   public var saveStanding: FailureCopy.SaveStanding
+  /// The write whose save is not confirmed changed the lighting, as the
+  /// flows know (`FlowController.unconfirmedWriteChangedLighting`): what is
+  /// said of the settings the device has then adds a sentence on the
+  /// lights. `false` without a record of that write.
+  public var unconfirmedWriteChangedLighting = false
+  /// What going back to the backup from before the write does with the
+  /// draft, as the flows know (`FlowController.draftOnGoingBack`). `.kept`
+  /// without them.
+  public var draftOnGoingBack = DraftOnGoingBack.kept
   /// The record of unconfirmed saves cannot be read, as the model says
   /// (`DeviceModel.pendingRecordIsDamaged`): the reports count as unsaved
   /// for that reason, and without a failed write of this run the app knows
@@ -151,7 +160,8 @@ public struct DeviceFacts: Equatable, Sendable {
     self.init(
       serial: device.id, state: device.state, isAttached: device.isAttached,
       liveIsStale: device.liveIsStale, settingsReadAt: device.settingsReadAt,
-      lastReportAt: device.lastReportAt, changeCount: device.draft.changes.countedChanges,
+      lastReportAt: device.lastReportAt,
+      changeCount: device.draft.changes.countedChanges(in: device.draft.content),
       label: model.labels.label(for: device.id), firmwareUnverified: device.firmwareUnverified,
       deviceChangedWhileAway: device.deviceChangedWhileAway, hasFailure: device.failure != nil,
       hasAutomaticBackup: device.failure?.backup != nil, unsavedReports: device.unsavedReports,
@@ -179,6 +189,8 @@ public struct DeviceFacts: Equatable, Sendable {
   /// what the flows know of its failed write.
   @MainActor public init(_ device: DeviceModel, in root: AppRoot) {
     self.init(device, in: root.model, standing: root.flows.saveStanding(of: device))
+    unconfirmedWriteChangedLighting = root.flows.unconfirmedWriteChangedLighting(on: device)
+    draftOnGoingBack = root.flows.draftOnGoingBack(on: device)
     today = root.today
   }
 }

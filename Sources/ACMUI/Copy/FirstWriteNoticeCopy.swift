@@ -15,6 +15,12 @@ public enum FirstWriteNoticeCopy {
     "You use ACM at your own risk.",
   ]
 
+  /// Read first, before the paragraphs, and only when the notice stands
+  /// for a write that changes the lighting.
+  public static let lightingFirst =
+    "This write changes lighting settings. Lighting has not been tested on an LED strip:"
+    + " its settings are not yet confirmed."
+
   public static let cancel = "Cancel"
   public static let confirm = "I understand, write"
 

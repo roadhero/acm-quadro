@@ -64,7 +64,7 @@ public struct SidebarModel: Equatable, Sendable {
   }
 
   /// `content`, `changes` and `issues` are the draft's. A device that is
-  /// being read or cannot be read shows the six titles alone, disabled:
+  /// being read or cannot be read shows the titles alone, disabled:
   /// names that were never read are not shown.
   public static func make(
     device: DeviceFacts, content: DraftContent?, changes: [FieldChange], issues: [DraftIssue],
@@ -93,13 +93,15 @@ public struct SidebarModel: Equatable, Sendable {
       {
         name = text
       }
+      if page == .lighting { name = lighting(of: content) }
       // Also a follower's issue whose caption stands on this page.
       let onPage = issues.filter { IssueCopy.belongs($0, to: page) }
       let issue: Tone? =
         onPage.contains { $0.severity == .block } ? .blocked : onPage.isEmpty ? nil : .warning
       return Row(
         page: page, title: FieldLabels.page(page), name: name,
-        changeCount: changes.filter { FieldLabels.page(of: $0.field) == page }.countedChanges,
+        changeCount: changes.filter { FieldLabels.page(of: $0.field) == page }
+          .countedChanges(in: content),
         issue: issue, isEnabled: true)
     }
 
@@ -108,6 +110,17 @@ public struct SidebarModel: Equatable, Sendable {
     return SidebarModel(
       title: device.label.flatMap { $0.isEmpty ? nil : $0 } ?? "QUADRO", serial: device.serial,
       status: status(device), statusTone: isUnreadable ? .blocked : .neutral, rows: rows)
+  }
+}
+
+extension SidebarModel {
+  /// What the Lighting row says in the name's place, of the draft: "Off"
+  /// while the strip is off, else how many zones have an effect.
+  static func lighting(of content: DraftContent) -> String {
+    guard let lighting = content.config.lighting else { return "" }
+    if lighting.strip.isOff { return LightingCopy.off }
+    let inUse = lighting.records.filter(\.isInUse).count
+    return inUse == 0 ? LightingCopy.noZones : LightingCopy.zones(inUse)
   }
 }
 

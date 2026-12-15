@@ -111,6 +111,7 @@ extension WriteSheetModel {
     }
     var model = shown(
       plan: written?.plan ?? plan, progress: progress, saved: written?.backups,
+      changedLighting: written?.changedLighting ?? false,
       label: root.model.labels.label(for: device.id), saveDelay: device.saveDelay, fan: fan,
       // A reading that is no longer arriving is not what the fan reports now.
       live: device.liveIsStale ? nil : device.live, locale: locale,
@@ -138,13 +139,16 @@ extension WriteSheetModel {
   /// page showing and a reading, and the backups by their dates, oldest
   /// first, as many as were stored. `saveDelay` is the pause before each
   /// save, which the row names and the bar fills over.
+  /// `changedLighting`: the write changed the lighting, and the sheet says,
+  /// after its first paragraph, that the app cannot see the LEDs.
   static func shown(
-    plan: WritePlan, progress: WriteProgress?, saved: [Backup]?, label: String?,
-    saveDelay: Duration = AppEnvironment.defaultSaveDelay, fan: Int?,
+    plan: WritePlan, progress: WriteProgress?, saved: [Backup]?, changedLighting: Bool = false,
+    label: String?, saveDelay: Duration = AppEnvironment.defaultSaveDelay, fan: Int?,
     live: StatusReport?, locale: Locale, timeZone: TimeZone
   ) -> WriteSheetModel {
     var model = make(
-      plan: plan, progress: progress, done: saved != nil, label: label, saveDelay: saveDelay)
+      plan: plan, progress: progress, done: saved != nil, label: label, saveDelay: saveDelay,
+      changedLighting: changedLighting)
     guard let saved else { return model }
     if let fan, let live, let reports = nowReports(fan: fan, live: live, locale: locale),
       !model.paragraphs.isEmpty

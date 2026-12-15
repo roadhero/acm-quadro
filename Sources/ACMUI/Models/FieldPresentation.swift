@@ -62,11 +62,13 @@ public struct FieldPresentation: Equatable {
       isReadOnly: isReadOnly,
       isLocked: draft.isLocked || !isAttached,
       showsUnproven: !suppressMarkers
-        && (!proven.isProven(field) || behaviourUnobserved(field, in: draft)),
+        && (!proven.isProven(field, in: draft.content) || behaviourUnobserved(field, in: draft)),
       isInvalid: issues.contains { $0.severity == .block },
       caption: caption,
       tone: tone,
-      spokenLabel: Spoken.label(field),
+      // A zone's setting by what its effect calls it, "Zone 1 speed", not
+      // by its place.
+      spokenLabel: Spoken.label(field, in: draft.content),
       spokenValue: spokenValue,
       spokenHint: spokenHint)
   }

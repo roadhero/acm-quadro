@@ -294,6 +294,24 @@ public struct EffectView: Sendable {
     return stored + counted.offset
   }
 
+  /// The colour slots of the effect's list, in order. A list without a
+  /// count has every one of its colours, always. A list with one has as
+  /// many as the stored count says, taken inside the list's range. Empty
+  /// for an effect without a list.
+  public var listSlots: [Int] {
+    let listed = spec.colours.indices.filter { slot in
+      guard record.colours.indices.contains(slot) else { return false }
+      switch spec.colours[slot] {
+      case .listed, .step, .part: return true
+      case .colour, .background, .start, .peak, .fixed: return false
+      }
+    }
+    guard let counted = spec.counted else { return listed }
+    guard let length = listLength else { return [] }
+    return Array(
+      listed.prefix(min(max(length, counted.range.lowerBound), counted.range.upperBound)))
+  }
+
   /// The colours the effect shows, in slot order: every slot with a role
   /// but the fixed ones, and of a counted list as many as it is long.
   public var coloursInUse: [HSV] {

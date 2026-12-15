@@ -169,12 +169,22 @@ public enum CurveInteraction {
   /// the neighbour it reached or would have passed.
   private static func held(_ wanted: Int, point: Int, in curve: Curve) -> (Int, stoppedAt: Int?) {
     let temperatures = curve.temperatures
-    let limits = FieldFormat.temperature.rawRange
+    // The ends are the last temperatures the field takes when typed, so
+    // the chart stores nothing its own field would refuse.
+    let limits = FieldCommit.shownRange(of: .temperature)
     var lower: (temperature: Int, point: Int?) =
       point > 0 ? (temperatures[point - 1], point - 1) : (limits.lowerBound, nil)
     var upper: (temperature: Int, point: Int?) =
       point + 1 < temperatures.count
       ? (temperatures[point + 1], point + 1) : (limits.upperBound, nil)
+    // A device can hold a temperature beyond those ends. An end point
+    // beside such a neighbour stays in order with it.
+    if upper.point == nil, lower.point != nil {
+      upper.temperature = max(upper.temperature, lower.temperature)
+    }
+    if lower.point == nil, upper.point != nil {
+      lower.temperature = min(lower.temperature, upper.temperature)
+    }
     // Neighbours out of order (a curve that already decreases): the point
     // stays between the two, whichever way round they are.
     if lower.temperature > upper.temperature { swap(&lower, &upper) }

@@ -109,6 +109,20 @@ public protocol PendingSaves: Sendable {
   /// unsaved; `nil` when none is on record, when nothing is unsaved, and
   /// while the record `isDamaged`.
   func backupBeforeUnsaved(for serial: String) -> BackupReference?
+  /// As `record(_:before:for:)`, and says whether the write that leaves
+  /// `reports` unsaved changes the lighting. That is kept with the entry
+  /// once it was said, while the settings are among its reports: a later
+  /// write of the same device, which stores again what the first left,
+  /// does not take it back. The lighting is in the settings, so an entry
+  /// with the names alone says it of no write. With the entry it goes.
+  func record(
+    _ reports: Set<WriteStage>, before backup: BackupReference?, changesLighting: Bool,
+    for serial: String
+  ) throws(StoreError)
+  /// Whether a write that left the reports of `serial` unsaved changed the
+  /// lighting; `false` when none is on record to have done so, when
+  /// nothing is unsaved, and while the record `isDamaged`.
+  func unsavedChangedLighting(for serial: String) -> Bool
   /// The restore recorded for `serial`; `nil` when none is, and while the
   /// record `isDamaged`: what it held cannot be named then.
   func unfinishedRestore(for serial: String) -> RestoreRecord?
@@ -123,6 +137,17 @@ extension PendingSaves {
   public func record(_ reports: Set<WriteStage>, for serial: String) throws(StoreError) {
     try record(reports, before: nil, for: serial)
   }
+
+  /// A record that does not keep what a write changed: the reports and
+  /// the backup alone.
+  public func record(
+    _ reports: Set<WriteStage>, before backup: BackupReference?, changesLighting: Bool,
+    for serial: String
+  ) throws(StoreError) {
+    try record(reports, before: backup, for: serial)
+  }
+
+  public func unsavedChangedLighting(for serial: String) -> Bool { false }
 }
 
 /// The record as one small JSON file, written whole each time.
@@ -130,6 +155,9 @@ extension PendingSaves {
 /// The file is of format 3. A file of format 1, which had no restores,
 /// and one of format 2, whose entries were the reports alone, are read as
 /// what they say, with no backup named; whatever is written is format 3.
+/// An entry's `lighting` came later within format 3 and is written only
+/// when it is true: a file without it says of no write that it changed the
+/// lighting, and a version that does not know the key reads the rest.
 /// A file of any other format does not load, and neither does one with an
 /// entry that is not as described here.
 public final class FilePendingSaves: PendingSaves {
@@ -144,9 +172,9 @@ public final class FilePendingSaves: PendingSaves {
     (.config, "config"), (.names, "names"),
   ]
 
-  /// `{"format":3,"pending":{"09090-10101":{"backup":{"serial":"09090-10101",
+  /// `{"format":3,"pending":{"01234-56789":{"backup":{"serial":"01234-56789",
   /// "stamp":"20261123T000000Z"},"reports":["config","names"]}},"restores":
-  /// {"09090-10101":{"backupSerial":"09090-10101","crossUnitConfirmed":false,
+  /// {"01234-56789":{"backupSerial":"01234-56789","crossUnitConfirmed":false,
   /// "stamp":"20261123T000000Z"}}}`
   private struct File: Codable {
     struct Entry: Codable {
@@ -156,6 +184,9 @@ public final class FilePendingSaves: PendingSaves {
       }
 
       var reports: [String]
+      /// The write that left the reports unsaved changed the lighting.
+      /// Absent when it did not, and from a file written before the key.
+      var lighting: Bool?
       /// Absent when no backup is named.
       var backup: Backup?
     }
@@ -188,6 +219,7 @@ public final class FilePendingSaves: PendingSaves {
   private struct Unsaved {
     var reports: Set<WriteStage>
     var backup: BackupReference?
+    var changedLighting = false
   }
 
   /// What the file records, by device serial.
@@ -217,6 +249,10 @@ public final class FilePendingSaves: PendingSaves {
     lock.withLock { _ in (try? Self.load(file))?.pending[serial]?.backup }
   }
 
+  public func unsavedChangedLighting(for serial: String) -> Bool {
+    lock.withLock { _ in (try? Self.load(file))?.pending[serial]?.changedLighting ?? false }
+  }
+
   public func unfinishedRestore(for serial: String) -> RestoreRecord? {
     lock.withLock { _ in (try? Self.load(file))?.restores[serial] }
   }
@@ -233,15 +269,28 @@ public final class FilePendingSaves: PendingSaves {
   public func record(
     _ reports: Set<WriteStage>, before backup: BackupReference?, for serial: String
   ) throws(StoreError) {
+    try record(reports, before: backup, changesLighting: false, for: serial)
+  }
+
+  public func record(
+    _ reports: Set<WriteStage>, before backup: BackupReference?, changesLighting: Bool,
+    for serial: String
+  ) throws(StoreError) {
     if let backup, !backup.isWellFormed { throw .malformed("backup of \(backup.stamp)") }
     try change(serial) { record in
       guard !reports.isEmpty else {
         record.pending[serial] = nil
         return
       }
-      // An entry that is there keeps what it names, also when that is nothing.
+      // An entry that is there keeps what it names, also when that is
+      // nothing, and what it says of the lighting once that was said.
       let named = record.pending[serial].map(\.backup) ?? backup
-      record.pending[serial] = Unsaved(reports: reports, backup: named)
+      // The lighting is in the settings: with the names alone unsaved,
+      // nothing of it is.
+      let lighting =
+        reports.contains(.config)
+        && (changesLighting || record.pending[serial]?.changedLighting == true)
+      record.pending[serial] = Unsaved(reports: reports, backup: named, changedLighting: lighting)
     }
   }
 
@@ -287,6 +336,7 @@ public final class FilePendingSaves: PendingSaves {
               File.Entry(
                 reports: Self.stageNames.filter { unsaved.reports.contains($0.stage) }
                   .map(\.name),
+                lighting: unsaved.changedLighting ? true : nil,
                 backup: unsaved.backup.map { File.Entry.Backup(serial: $0.serial, stamp: $0.stamp) })
             },
             restores: record.restores.mapValues { restore in
@@ -321,24 +371,28 @@ public final class FilePendingSaves: PendingSaves {
     }
     // Each format in its own shape: an entry of `pending` is a list of
     // reports up to format 2, and an object from format 3 on.
-    var pending: [String: (reports: [String], backup: BackupReference?)] = [:]
+    var pending: [String: (reports: [String], backup: BackupReference?, lighting: Bool)] = [:]
     let restores: [String: File.Restore]
     do {
       switch try JSONDecoder().decode(Header.self, from: data).format {
       case formatWithoutRestores:
         // Whatever else it holds, a file of this format has no restores.
         pending = try JSONDecoder().decode(EarlierFile.self, from: data).pending
-          .mapValues { ($0, nil) }
+          .mapValues { ($0, nil, false) }
         restores = [:]
       case formatWithoutBackups:
         let decoded = try JSONDecoder().decode(EarlierFile.self, from: data)
         guard let recorded = decoded.restores else { throw StoreError.malformed("restores") }
-        pending = decoded.pending.mapValues { ($0, nil) }
+        pending = decoded.pending.mapValues { ($0, nil, false) }
         restores = recorded
       case format:
         let decoded = try JSONDecoder().decode(File.self, from: data)
         pending = decoded.pending.mapValues { entry in
-          (entry.reports, entry.backup.map { BackupReference(serial: $0.serial, stamp: $0.stamp) })
+          (
+            entry.reports,
+            entry.backup.map { BackupReference(serial: $0.serial, stamp: $0.stamp) },
+            entry.lighting ?? false
+          )
         }
         restores = decoded.restores
       case let other:
@@ -362,7 +416,11 @@ public final class FilePendingSaves: PendingSaves {
       if let backup = entry.backup, !backup.isWellFormed {
         throw .malformed("backup of \(serial)")
       }
-      if !stages.isEmpty { record.pending[serial] = Unsaved(reports: stages, backup: entry.backup) }
+      if !stages.isEmpty {
+        record.pending[serial] = Unsaved(
+          reports: stages, backup: entry.backup,
+          changedLighting: entry.lighting && stages.contains(.config))
+      }
     }
     for (serial, entry) in restores {
       guard SerialNumber.isPrinted(serial) else { throw .malformed("serial \(serial)") }
@@ -422,6 +480,7 @@ public final class FilePendingSaves: PendingSaves {
 public final class MemoryPendingSaves: PendingSaves {
   private let pending = Mutex<[String: Set<WriteStage>]>([:])
   private let backups = Mutex<[String: BackupReference]>([:])
+  private let lighting = Mutex<Set<String>>([])
   private let restores = Mutex<[String: RestoreRecord]>([:])
 
   public init() {}
@@ -447,10 +506,29 @@ public final class MemoryPendingSaves: PendingSaves {
         backups[serial] = backup
       }
     }
+    if !reports.contains(.config) { lighting.withLock { _ = $0.remove(serial) } }
   }
 
   public func backupBeforeUnsaved(for serial: String) -> BackupReference? {
     backups.withLock { $0[serial] }
+  }
+
+  public func record(
+    _ reports: Set<WriteStage>, before backup: BackupReference?, changesLighting: Bool,
+    for serial: String
+  ) {
+    record(reports, before: backup, for: serial)
+    lighting.withLock { lighting in
+      if !reports.contains(.config) {
+        lighting.remove(serial)
+      } else if changesLighting {
+        lighting.insert(serial)
+      }
+    }
+  }
+
+  public func unsavedChangedLighting(for serial: String) -> Bool {
+    lighting.withLock { $0.contains(serial) }
   }
 
   /// As the protocol's, and it cannot fail here.

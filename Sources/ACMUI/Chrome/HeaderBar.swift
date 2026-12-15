@@ -20,11 +20,17 @@ struct HeaderModel: Equatable {
   /// The fan whose name the header edits, 0-based; `nil` off the fan pages.
   var nameFan: Int?
   var nameIsChanged: Bool
+  /// The Lighting page's header has the strip's switch where a fan page
+  /// has the name field.
+  var showsStripSwitch = false
+  var stripSwitchIsChanged = false
   /// Their help tags are the menu titles: "Undo Maximum Power".
   var undo: Control
   var redo: Control
   /// The fan the Presets menu is about; `nil` off the fan pages.
   var presetsFan: Int?
+  /// The Lighting page's header has the menu of the lighting presets.
+  var showsLightPresets = false
   var presetsEnabled: Bool
   /// "3 changes"; `nil` hides the pill, whose slot stays.
   var pill: String?
@@ -82,13 +88,17 @@ struct HeaderModel: Equatable {
       nameIsChanged: fan.map { fan in
         changes.contains { $0.field == .fan(fan, .name) && !$0.isDerived }
       } ?? false,
+      showsStripSwitch: page == .lighting,
+      stripSwitchIsChanged: page == .lighting
+        && changes.contains { $0.field == .strip(.isOn) && !$0.isDerived },
       undo: Control(
         isShown: true, isEnabled: steps(draft.canUndo && !isPaused, by: undoRoute),
         help: EditCopy.menuTitle(undo: undoRoute == .field ? nil : draft.undoLabel)),
       redo: Control(
         isShown: true, isEnabled: steps(draft.canRedo && !isPaused, by: redoRoute),
         help: EditCopy.menuTitle(redo: redoRoute == .field ? nil : draft.redoLabel)),
-      presetsFan: fan, presetsEnabled: !isPaused, pill: pill(device.changeCount),
+      presetsFan: fan, showsLightPresets: page == .lighting, presetsEnabled: !isPaused,
+      pill: pill(device.changeCount),
       revert: Control(
         isShown: draft.isDirty, isEnabled: draft.isDirty && !isPaused, help: revertHelp),
       write: write(
@@ -316,6 +326,10 @@ struct HeaderBar: View {
         ChangedDot(isChanged: model.nameIsChanged)
         nameField(fan: fan, device: device)
       }
+      if let device, model.showsStripSwitch {
+        ChangedDot(isChanged: model.stripSwitchIsChanged)
+        StripSwitch(device: device)
+      }
       Spacer(minLength: 0)
       if let device, model.write.isShown {
         controls(model, device: device)
@@ -373,6 +387,10 @@ struct HeaderBar: View {
         }
         .disabled(!model.redo.isEnabled)
       }
+      if model.showsLightPresets {
+        LightPresetsMenu(device: device)
+          .disabled(!model.presetsEnabled)
+      }
       if let fan = model.presetsFan {
         PresetsMenu(fan: fan, device: device)
           .disabled(!model.presetsEnabled)
@@ -382,7 +400,7 @@ struct HeaderBar: View {
         // What is typed and not yet entered goes into the step that is
         // undone, so undoing the revert brings it back.
         root.window.commitPendingEdit()
-        device.revert()
+        ZoneActions.revert(device, in: root.window)
       }
       .disabled(!model.revert.isEnabled)
       .help(model.revert.help)

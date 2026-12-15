@@ -4,11 +4,17 @@ import SwiftUI
 public struct SmallButton: View {
   private let symbol: String?
   private let label: String
+  private let help: String?
   private let action: () -> Void
 
-  public init(symbol: String? = nil, label: String, action: @escaping () -> Void) {
+  /// `help` is the help tag of a button drawn as a symbol, where it says
+  /// more than the label; without it the label is the tag.
+  public init(
+    symbol: String? = nil, label: String, help: String? = nil, action: @escaping () -> Void
+  ) {
     self.symbol = symbol
     self.label = label
+    self.help = help
     self.action = action
   }
 
@@ -16,7 +22,7 @@ public struct SmallButton: View {
     if let symbol {
       Button(action: action) { Image(symbol: symbol) }
         .buttonStyle(SmallButtonStyle(horizontalPadding: 0, hitSquareInLayout: true))
-        .help(label)
+        .help(help ?? label)
         .accessibilityLabel(label)
     } else {
       Button(label, action: action)

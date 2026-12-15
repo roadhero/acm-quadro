@@ -18,7 +18,9 @@ public enum IssueCopy {
   public static func head(
     _ issue: DraftIssue, in content: DraftContent, locale: Locale, namesFan: Bool = false
   ) -> String {
-    head(issue, Subject(issue, in: content), Wording(locale: locale), named: namesFan)
+    head(
+      issue, Subject(issue, in: content), Wording(locale: locale, content: content),
+      named: namesFan)
   }
 
   /// The caption under `field`, or under any field of the issue's own page
@@ -30,7 +32,7 @@ public enum IssueCopy {
   public static func caption(
     _ issue: DraftIssue, in content: DraftContent, locale: Locale, at field: FieldID? = nil
   ) -> String {
-    caption(issue, in: content, wording: Wording(locale: locale), at: field)
+    caption(issue, in: content, wording: Wording(locale: locale, content: content), at: field)
   }
 
   /// Where "Show" goes: a control on the issue's own page. `nil` only for
@@ -49,7 +51,7 @@ public enum IssueCopy {
       let setting = onPage.first(where: { field in
         switch field {
         case .fan(_, .holdMinPower), .fan(_, .minPower): true
-        case .fan, .sensorOffset, .sensorName: false
+        case .fan, .sensorOffset, .sensorName, .strip, .light: false
         }
       })
     {
@@ -64,9 +66,14 @@ public enum IssueCopy {
     focusTarget(anchor(issue, in: content))
   }
 
-  /// The page an issue is listed on: its fan's, or Sensors for a sensor field.
+  /// The page an issue is listed on: its fan's; Lighting for one about a
+  /// zone or the strip; Sensors for a sensor field.
   public static func page(of issue: DraftIssue) -> Page {
-    issue.fan.map { .fan($0) } ?? .sensors
+    if let fan = issue.fan { return .fan(fan) }
+    let isLighting =
+      issue.zone != nil
+      || issue.fields.contains { FieldLabels.page(of: $0) == .lighting }
+    return isLighting ? .lighting : .sensors
   }
 
   /// The order of the status row and the issue lists: blocks; will not run;
@@ -272,7 +279,7 @@ public enum IssueCopy {
           + " It is left as it is."
       case .ledRangeOutsideLimit, .lightLimitsNotRising, .lightNotEditable,
         .ledRangeOutsideLimitHeld, .zoneCovered, .lightSourceMissing, .lightSourceNotConnected:
-        return lighting(code, zone: issue.zone)
+        return lighting(code, zone: issue.zone, in: subject.content)
       }
     }
   }
@@ -388,7 +395,7 @@ public enum IssueCopy {
           + " It is left as it is."
       case .ledRangeOutsideLimit, .lightLimitsNotRising, .lightNotEditable,
         .ledRangeOutsideLimitHeld, .zoneCovered, .lightSourceMissing, .lightSourceNotConnected:
-        return lighting(code, zone: issue.zone)
+        return lighting(code, zone: issue.zone, in: subject.content)
       }
     }
   }
@@ -401,7 +408,9 @@ public enum IssueCopy {
   }
 
   /// The sentence of a lighting finding, the same wherever it stands.
-  private static func lighting(_ code: Finding.Code, zone: Int?) -> String {
+  private static func lighting(
+    _ code: Finding.Code, zone: Int?, in content: DraftContent
+  ) -> String {
     let who = zone.map { "Zone \($0 + 1)" } ?? "A zone"
     switch code {
     case .ledRangeOutsideLimit(let fault):
@@ -422,8 +431,15 @@ public enum IssueCopy {
         names.count > 1
         ? "Zones \(names.dropLast().joined(separator: ", ")) and \(names.last ?? "")"
         : "Zone \(names.first ?? "")"
-      return "\(who) shows on no LED: \(covering) \(names.count > 1 ? "cover" : "covers") it."
+      // Which of two zones shows is not yet confirmed: "may".
+      return "\(who) may show on no LED: \(covering) \(names.count > 1 ? "cover" : "covers") it."
     case .lightSourceMissing:
+      // An effect that shows a sensor's value says so by its name.
+      if let zone, case .effect(let kind)? = content.value(of: .light(zone, .effect)),
+        kind.needsSource
+      {
+        return "\(who): \(EffectLabels.name(kind)) has no sensor to follow."
+      }
       return "\(who) follows the sensor, and no sensor is chosen."
     case .lightSourceNotConnected(let sensor):
       return "\(who) follows \(FieldLabels.sensor(sensor)), which is not connected."
@@ -533,7 +549,7 @@ private struct Subject {
   var leader: Int?
   /// The leader, and the fan the leader follows in turn.
   var leaderChain: (String, String)?
-  private let content: DraftContent
+  let content: DraftContent
 
   init(_ issue: DraftIssue, in content: DraftContent) {
     let fans = content.config.fans

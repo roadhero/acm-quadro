@@ -23,7 +23,7 @@ public enum StoreError: Error, Equatable, Sendable {
 @MainActor @Observable public final class DeviceLabels {
   private static let format = 1
 
-  /// `{"format":1,"labels":{"09090-10101":"Workstation loop"}}`
+  /// `{"format":1,"labels":{"01234-56789":"Workstation loop"}}`
   private struct File: Codable {
     var format: Int
     var labels: [String: String]

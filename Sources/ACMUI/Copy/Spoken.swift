@@ -14,6 +14,12 @@ public enum Spoken {
     FieldLabels.label(field)
   }
 
+  /// The same, with a zone's settings called what its effect calls them:
+  /// "Zone 1 speed" where the effect of zone 1 in `content` has a speed.
+  public static func label(_ field: FieldID, in content: DraftContent?) -> String {
+    FieldLabels.label(field, in: content)
+  }
+
   /// The field's unit by name: "percent", "degrees Celsius". `nil` for a
   /// field without one.
   public static func unit(_ field: FieldID) -> String? {
@@ -24,11 +30,14 @@ public enum Spoken {
   /// Empty for a field the content does not have.
   public static func value(of field: FieldID, in content: DraftContent, locale: Locale) -> String {
     switch content.value(of: field) {
-    case .number(let raw): Wording(locale: locale, isSpoken: true).value(raw, of: field)
+    case .number(let raw):
+      Wording(locale: locale, isSpoken: true, content: content).value(raw, of: field)
     case .flag(let isOn): isOn ? "On" : "Off"
     case .mode(let mode): FieldLabels.mode(mode)
     case .source(let source): FieldLabels.source(source)
     case .text(let name): name
+    case .effect(let kind): FieldLabels.effect(kind)
+    case .lightSource(let source): FieldLabels.lightSource(source)
     case nil: ""
     }
   }

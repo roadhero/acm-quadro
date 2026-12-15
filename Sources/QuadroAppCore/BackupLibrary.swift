@@ -70,8 +70,10 @@ extension Backup {
   public private(set) var lastError: String?
 
   private let environment: AppEnvironment
-  /// Who is told of a backup this library deleted.
-  @ObservationIgnored private var deletionListeners: [@MainActor (Backup) -> Void] = []
+  /// Who is told of a backup this library deleted, each under the number
+  /// it was given.
+  @ObservationIgnored private var deletionListeners: [Int: @MainActor (Backup) -> Void] = [:]
+  @ObservationIgnored private var listenersGiven = 0
   private var refreshesStarted = 0
   private var refreshApplied = 0
 
@@ -137,13 +139,29 @@ extension Backup {
   /// Has `body` called with every backup that `delete(_:)` removes from
   /// the store, for whoever holds a backup it read earlier. A backup that
   /// goes from the store any other way is told to nobody.
-  public func whenDeleted(_ body: @escaping @MainActor (Backup) -> Void) {
-    deletionListeners.append(body)
+  /// Returns the number to stop it with (`stopTelling`).
+  @discardableResult
+  public func whenDeleted(_ body: @escaping @MainActor (Backup) -> Void) -> Int {
+    listenersGiven += 1
+    deletionListeners[listenersGiven] = body
+    return listenersGiven
   }
+
+  /// Ends what `whenDeleted` began: whoever listened is gone. A number
+  /// that is not listening any more is no error.
+  public func stopTelling(_ listener: Int) {
+    deletionListeners[listener] = nil
+  }
+
+  /// How many are told of a deletion.
+  var deletionListenerCount: Int { deletionListeners.count }
 
   public func delete(_ backup: Backup) async throws(BackupImportError) {
     let failure = await Self.remove(backup, from: environment.backups)
-    if failure == nil { deletionListeners.forEach { $0(backup) } }
+    if failure == nil {
+      // In the order they began to listen.
+      for listener in deletionListeners.keys.sorted() { deletionListeners[listener]?(backup) }
+    }
     // Also after a failure: a backup that could not be found means the
     // list is out of date.
     await refresh()

@@ -256,7 +256,8 @@ struct AutoSetupState: Equatable, Sendable {
     // this popover's own.
     var filled = content
     state.fill(&filled.config, fan: fan)
-    let stop = DraftIssues.check(filled, status: status).first { issue in
+    // No device to compare with here; only a warning of this fan is looked for.
+    let stop = DraftIssues.check(filled, status: status, device: nil).first { issue in
       issue.fan == fan && issue.kind == .rule(.canStop(.curveReachesZero))
     }
     state.canStop = stop.map { IssueCopy.caption($0, in: filled, locale: locale) }

@@ -71,20 +71,32 @@ public struct StatusRowModel: Equatable, Sendable {
     guard device.saveNotConfirmed else { return nil }
     let canWrite = device.isRead && !device.isReadOnly
     let onRecord = canWrite ? device.backupOnRecordDate : nil
-    let text: String
-    if let said = FailureCopy.rowSentence(of: device.saveStanding, isRead: device.isRead) {
+    var text: String
+    // Nothing of this run says what the write sent: the record alone. The
+    // sentence on the lights is then said from it, of a device that was
+    // read and whose record can be read.
+    var saysTheLightsFromTheRecord = false
+    if let said = FailureCopy.rowSentence(
+      of: device.saveStanding, isRead: device.isRead,
+      changedLighting: device.unconfirmedWriteChangedLighting)
+    {
       text = said
     } else if device.pendingRecordUnreadable {
       text = FailureCopy.pendingRecordUnreadable(device.unsavedReports)
     } else if let onRecord {
+      saysTheLightsFromTheRecord = true
       text = DeviceStateCopy.unconfirmedSaveWithBackup(
         date: ReviewModel.dateAndTime(onRecord, locale: locale, timeZone: timeZone),
         isRead: device.isRead)
     } else {
+      saysTheLightsFromTheRecord = true
       text =
         "The last write may not be in permanent memory"
         + (device.isRead ? ", so the device may lose it when it next loses power." : ".")
         + (device.backupGoneDate == nil ? "" : " " + DeviceStateCopy.backupBeforeThatWriteGone)
+    }
+    if saysTheLightsFromTheRecord, device.isRead, device.unconfirmedWriteChangedLighting {
+      text += " " + LightingCopy.lightsMayShowTheOld
     }
     return StatusRowModel(
       tone: .warning, head: "Save not confirmed.", text: text,

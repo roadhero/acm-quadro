@@ -63,10 +63,30 @@ public struct FirstWriteNoticeRecord: Sendable {
     accepted().lighting
   }
 
+  /// The file is a record of a format after this version's: a later
+  /// version wrote it and may run again.
+  public struct NewerFormat: Error, Equatable {
+    public var format: Int
+  }
+
+  /// The format of the file, when it is a record of a later version.
+  private func newerFormat() -> Int? {
+    struct Header: Decodable { var format: Int }
+    guard let data = try? Data(contentsOf: file),
+      let header = try? JSONDecoder().decode(Header.self, from: data), header.format > Self.format
+    else { return nil }
+    return header.format
+  }
+
   /// Adds `firmware` to the record, in place of a file that was no record:
   /// accepted for writes and, with `lighting`, for writes that change the
   /// lighting.
+  ///
+  /// A record of a later version is left as it is, and `NewerFormat` is
+  /// thrown: what that version has on record is not this one's to replace,
+  /// and the caller holds the acceptance for the run.
   public func accept(_ firmware: Int, lighting: Bool = false) throws {
+    if let format = newerFormat() { throw NewerFormat(format: format) }
     var accepted = accepted()
     accepted.firmware.insert(firmware)
     if lighting { accepted.lighting.insert(firmware) }

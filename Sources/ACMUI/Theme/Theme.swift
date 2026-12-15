@@ -91,6 +91,11 @@ enum Palette {
     light: curve.light, dark: curve.dark, lightContrast: .init(0x005A60))
   static let curveFill = ThemeColour(
     light: .init(0x00747A, percent: 10), dark: .init(0x4FCDCD, percent: 13))
+  /// The outline of an LED of the strip preview that is not lit, of a
+  /// colour well and of a review's swatch: 3:1 against the card in light
+  /// and in dark, the label colour with Increase Contrast.
+  static let ledOutline = ThemeColour(
+    light: .init(0x808085), dark: .init(0x8E8E94), isLabelInContrast: true)
   /// The dashed "On device" line.
   static let deviceLine = ThemeColour(
     light: .init(0x808085), dark: .init(0x8E8E94), isLabelInContrast: true)
@@ -139,6 +144,10 @@ enum Theme {
 
   static func blocked(_ settings: DisplayAccommodations) -> Color {
     Palette.blocked.color(settings)
+  }
+
+  static func ledOutline(_ settings: DisplayAccommodations) -> Color {
+    Palette.ledOutline.color(settings)
   }
 
   static func axisText(_ settings: DisplayAccommodations) -> Color {

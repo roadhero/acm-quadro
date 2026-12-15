@@ -22,6 +22,12 @@ public struct CommandAvailability: Equatable, Sendable {
     case applyPreset(String)
     case noPresets
     case savePreset, renamePreset, deletePreset
+    /// The Lighting menu: the preview, the selected zone, and the lighting
+    /// presets with their submenu.
+    case playPreview, nextZone, previousZone, moveZoneUp, moveZoneDown, setUpZone, removeZone
+    case lightPresets
+    case applyLightPreset(String)
+    case saveLightPreset, renameLightPreset, deleteLightPreset
     case readAgain, restoreBackup, revealBackup, deleteBackup, showBackupFolder
   }
 
@@ -31,6 +37,8 @@ public struct CommandAvailability: Equatable, Sendable {
     case edit = "Edit"
     case view = "View"
     case curve = "Curve"
+    /// Only where the Lighting page is offered.
+    case lighting = "Lighting"
     case device = "Device"
   }
 
@@ -46,6 +54,8 @@ public struct CommandAvailability: Equatable, Sendable {
     static let space: Character = " "
     static let home: Character = "\u{F729}"
     static let end: Character = "\u{F72B}"
+    static let up: Character = "\u{F700}"
+    static let down: Character = "\u{F701}"
 
     /// The shortcut as a menu draws it: "⇧⌘Z", "⌥⌘A", "Space", "Home".
     var drawn: String {
@@ -58,6 +68,8 @@ public struct CommandAvailability: Equatable, Sendable {
       case Self.space: return text + "Space"
       case Self.home: return text + "Home"
       case Self.end: return text + "End"
+      case Self.up: return text + "↑"
+      case Self.down: return text + "↓"
       case "\r": return text + "↩"
       default: return text + key.uppercased()
       }
@@ -103,6 +115,44 @@ public struct CommandAvailability: Equatable, Sendable {
   /// The submenu of presets. Its entries and the three commands after it
   /// are titled as in the header's menu (`PresetCopy`).
   static let applyPreset = "Apply Preset"
+
+  /// What the Lighting menu is drawn from: the preview, the selected
+  /// zone's buttons as the Zones card has them, and the lighting presets.
+  public struct Lighting: Equatable, Sendable {
+    public var isPlaying: Bool
+    /// Not while the strip is off.
+    public var canPlay: Bool
+    /// The selected zone, counted from 0, and how many there are.
+    public var zone: Int
+    public var zoneCount: Int
+    public var canSetUp: Bool
+    public var canRemove: Bool
+    public var canMoveUp: Bool
+    public var canMoveDown: Bool
+    /// Every lighting preset by name, the app's own first.
+    public var presets: [String]
+    /// Whether there is a saved one, to rename or delete.
+    public var hasSaved: Bool
+
+    public init(
+      isPlaying: Bool, canPlay: Bool, zone: Int, zoneCount: Int, canSetUp: Bool,
+      canRemove: Bool, canMoveUp: Bool, canMoveDown: Bool, presets: [String], hasSaved: Bool
+    ) {
+      self.isPlaying = isPlaying
+      self.canPlay = canPlay
+      self.zone = zone
+      self.zoneCount = zoneCount
+      self.canSetUp = canSetUp
+      self.canRemove = canRemove
+      self.canMoveUp = canMoveUp
+      self.canMoveDown = canMoveDown
+      self.presets = presets
+      self.hasSaved = hasSaved
+    }
+  }
+
+  static let playPreview = "Play Preview"
+  static let pausePreview = "Pause Preview"
 
   /// What is known of the text being edited, if any.
   public struct Editing: Equatable, Sendable {
@@ -185,7 +235,8 @@ public struct CommandAvailability: Equatable, Sendable {
   public static func make(
     facts: DeviceFacts?, page: Page?, draft: DraftFacts?, chartFocused: Bool, hasSheet: Bool,
     selectedBackup: Bool, presets: [String], editing: Editing, backupHasFile: Bool,
-    showsCurve: Bool, popover: PopoverRoute?, offersLighting: Bool = LightingPageOffer.isOn
+    showsCurve: Bool, popover: PopoverRoute?, offersLighting: Bool = LightingPageOffer.isOn,
+    lighting: Lighting? = nil
   ) -> CommandAvailability {
     // A device whose settings were read has pages, a draft and a header.
     // One that is being read has them when it was read before: its draft
@@ -319,6 +370,52 @@ public struct CommandAvailability: Equatable, Sendable {
       ],
     ]
 
+    // Lighting: what the page's own controls do, each enabled as its
+    // control is, and only while the page shows.
+    var lightingMenu: [[Item]] = []
+    if offersLighting {
+      let onPage = hasPage && read?.page == .lighting
+      let facts = onPage ? lighting : nil
+      let editsZones = edits && facts != nil
+      lightingMenu = [
+        [
+          item(
+            .playPreview, facts?.isPlaying ?? false ? pausePreview : playPreview,
+            Shortcut("p", [.command, .option]), facts?.canPlay ?? false)
+        ],
+        [
+          item(
+            .nextZone, "Next Zone", Shortcut("]"),
+            facts.map { $0.zone < $0.zoneCount - 1 } ?? false),
+          item(.previousZone, "Previous Zone", Shortcut("["), facts.map { $0.zone > 0 } ?? false),
+        ],
+        [
+          item(
+            .moveZoneUp, LightingCopy.moveZoneUp, Shortcut(Shortcut.up, [.command, .option]),
+            editsZones && (facts?.canMoveUp ?? false)),
+          item(
+            .moveZoneDown, LightingCopy.moveZoneDown,
+            Shortcut(Shortcut.down, [.command, .option]),
+            editsZones && (facts?.canMoveDown ?? false)),
+          item(.setUpZone, LightingCopy.setUpZone, nil, editsZones && (facts?.canSetUp ?? false)),
+          item(.removeZone, "Remove Zone", nil, editsZones && (facts?.canRemove ?? false)),
+        ],
+        [
+          item(
+            .lightPresets, applyPreset, nil, editsZones,
+            submenu: (facts?.presets ?? []).map { item(.applyLightPreset($0), $0, nil, editsZones) }
+          ),
+          item(.saveLightPreset, LightPresetCopy.saveCommand, nil, editsZones),
+          item(
+            .renameLightPreset, PresetCopy.renameCommand, nil,
+            editsZones && (facts?.hasSaved ?? false)),
+          item(
+            .deleteLightPreset, PresetCopy.deleteCommand, nil,
+            editsZones && (facts?.hasSaved ?? false)),
+        ],
+      ]
+    }
+
     // Device. A device that could not be read is asked again from here too.
     var canRead = false
     if let facts, facts.isAttached {
@@ -341,7 +438,10 @@ public struct CommandAvailability: Equatable, Sendable {
     ]
 
     return CommandAvailability(
-      sections: [.file: file, .edit: edit, .view: view, .curve: curve, .device: device],
+      sections: [
+        .file: file, .edit: edit, .view: view, .curve: curve, .lighting: lightingMenu,
+        .device: device,
+      ],
       undoRoute: route, redoRoute: redoRoute)
   }
 }
@@ -421,6 +521,27 @@ public struct CommandAvailability: Equatable, Sendable {
     CommandAvailability.redoRoute(undo: undoRoute, editing: editing)
   }
 
+  /// What the Lighting menu is drawn from, for the device showing.
+  private var lighting: CommandAvailability.Lighting? {
+    guard let device, let content = device.draft.content,
+      let lighting = content.config.lighting
+    else { return nil }
+    let selection = root.window.lightingSelection(of: device.id)
+    let zones = ZonesModel.make(
+      content: content, selected: selection.zone,
+      onTheStrip: root.model.stripLengths.length(for: device.id),
+      isEditable: !device.draft.isLocked && device.isAttached)
+    let library = root.model.lightPresets
+    return CommandAvailability.Lighting(
+      // What the preview does, the hold of Reduce Motion counted: the item
+      // says "Play Preview" over a preview that stands still.
+      isPlaying: PreviewPlay(of: device.id, in: root.window).isPlaying,
+      canPlay: !lighting.strip.isOff, zone: zones.selected,
+      zoneCount: zones.rows.count, canSetUp: zones.canSetUp, canRemove: zones.canRemove,
+      canMoveUp: zones.canMoveUp, canMoveDown: zones.canMoveDown,
+      presets: library.all.map(\.name), hasSaved: !library.presets.isEmpty)
+  }
+
   var availability: CommandAvailability {
     let device = device
     let backup = selectedBackup
@@ -433,14 +554,21 @@ public struct CommandAvailability: Equatable, Sendable {
       selectedBackup: backup != nil, presets: root.model.presets.presets.map(\.name),
       editing: editing,
       backupHasFile: backup.map { root.model.backups.fileURL(for: $0) != nil } ?? false,
-      showsCurve: showsCurve, popover: root.window.popover)
+      showsCurve: showsCurve, popover: root.window.popover, lighting: lighting)
   }
 
   /// Does what the item of `command` does. An item that cannot be chosen
   /// now does nothing, however it was reached.
   func perform(_ command: CommandAvailability.Command) {
     guard availability.isEnabled(command) else { return }
+    performUnchecked(command)
+  }
+
+  /// What `command` does, not asked whether its item can be chosen: for
+  /// `perform`, and for a test of a menu that is not offered yet.
+  func performUnchecked(_ command: CommandAvailability.Command) {
     let window = root.window
+    let say = root.environment.announce
     switch command {
     case .writeToDevice:
       if let device { root.flows.requestWrite(on: device) }
@@ -448,7 +576,7 @@ public struct CommandAvailability: Equatable, Sendable {
       // What is typed and not yet entered goes into the step that is
       // undone, so undoing the revert brings it back.
       window.commitPendingEdit()
-      device?.revert()
+      if let device { ZoneActions.revert(device, in: window) }
     case .importBackup:
       importBackup()
     case .undo:
@@ -484,6 +612,35 @@ public struct CommandAvailability: Equatable, Sendable {
       PresetActions(root: root).askToRename()
     case .deletePreset:
       PresetActions(root: root).askToDelete()
+    case .lightPresets:
+      break
+    case .playPreview:
+      guard let device else { return }
+      // As the card's button: Play lets go of the hold of Reduce Motion.
+      PreviewPlay.press(on: device.id, in: window)
+    case .nextZone, .previousZone:
+      guard let device else { return }
+      let zone = window.lightingSelection(of: device.id).zone
+      ZoneActions.select(command == .nextZone ? zone + 1 : zone - 1, of: device, in: window)
+    case .moveZoneUp:
+      if let device { ZoneActions.move(.up, device, in: window, saying: say) }
+    case .moveZoneDown:
+      if let device { ZoneActions.move(.down, device, in: window, saying: say) }
+    case .setUpZone:
+      if let device { ZoneActions.setUp(device, in: window, saying: say) }
+    case .removeZone:
+      if let device { ZoneActions.remove(device, in: window, saying: say) }
+    case .applyLightPreset(let name):
+      // By name, as the menu lists them: the library holds each name once.
+      guard let device, let preset = root.model.lightPresets.all.first(where: { $0.name == name })
+      else { return }
+      LightPresetActions(root: root).apply(preset, to: device)
+    case .saveLightPreset:
+      if let device { LightPresetActions(root: root).askToSave(of: device) }
+    case .renameLightPreset:
+      LightPresetActions(root: root).askToRename()
+    case .deleteLightPreset:
+      LightPresetActions(root: root).askToDelete()
     case .readAgain:
       guard let device else { return }
       window.commitPendingEdit()
@@ -512,7 +669,12 @@ public struct CommandAvailability: Equatable, Sendable {
       sendToFirstResponder(action)
     case .draft:
       root.window.commitPendingEdit()
-      if let device { change(device.draft) }
+      if let device {
+        let before = device.draft.content
+        change(device.draft)
+        // A zone move that is undone or redone takes the selection along.
+        ZoneActions.follow(from: before, to: device.draft.content, device, in: root.window)
+      }
     case .nowhere:
       break
     }
@@ -596,7 +758,8 @@ public struct CommandAvailability: Equatable, Sendable {
 
 // MARK: - The menu bar
 
-/// The menu bar: File, Edit, View, Curve and Device.
+/// The menu bar: File, Edit, View, Curve, Lighting where its page is
+/// offered, and Device.
 ///
 /// The app menu, Window and Help are the system's, and so are Close Window,
 /// the pasteboard items of Edit and, through `SidebarCommands`, Hide
@@ -629,6 +792,11 @@ public struct ACMCommands: Commands {
     SidebarCommands()
     CommandMenu(CommandAvailability.Menu.curve.rawValue) {
       FocusedCommandItems(menu: .curve, root: root)
+    }
+    if LightingPageOffer.isOn {
+      CommandMenu(CommandAvailability.Menu.lighting.rawValue) {
+        FocusedCommandItems(menu: .lighting, root: root)
+      }
     }
     CommandMenu(CommandAvailability.Menu.device.rawValue) {
       FocusedCommandItems(menu: .device, root: root)

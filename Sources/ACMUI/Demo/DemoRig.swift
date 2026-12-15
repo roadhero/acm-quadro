@@ -130,6 +130,9 @@ public enum DemoWriteFault: Sendable, CaseIterable {
   /// rigs at once, as a test may, sets it far above anything a run could
   /// take, and whoever launches one scenario keeps `make`'s ten seconds.
   public let waitLimit: Duration
+  /// When the simulated units' LEDs take a written lighting: at the save,
+  /// or already at the set.
+  private let lightsFollow: SimulatedQuadro.LightsFollow
 
   private struct Device {
     var simulator: SimulatedQuadro
@@ -151,10 +154,12 @@ public enum DemoWriteFault: Sendable, CaseIterable {
 
   private init(
     provider: SimulatedDeviceProvider, environment: AppEnvironment, ui: UIEnvironment,
-    units: [DemoUnit], waitLimit: Duration, devices: [String: Device], clock: DemoClock,
+    units: [DemoUnit], waitLimit: Duration, lightsFollow: SimulatedQuadro.LightsFollow,
+    devices: [String: Device], clock: DemoClock,
     gate: SaveDelayGate, store: DemoBackupStore, pending: DemoPendingSaves, lock: DemoRootLock
   ) {
     self.lock = lock
+    self.lightsFollow = lightsFollow
     self.provider = provider
     self.environment = environment
     self.ui = ui
@@ -175,8 +180,11 @@ public enum DemoWriteFault: Sendable, CaseIterable {
   ///
   /// Throws `DemoError` for a serial or a firmware no status report can
   /// hold, and whatever keeps the files from being written.
+  ///
+  /// `lightsFollow` is when the units' LEDs take a written lighting.
   public static func make(
-    units: [DemoUnit], waitLimit: Duration = .seconds(10)
+    units: [DemoUnit], waitLimit: Duration = .seconds(10),
+    lightsFollow: SimulatedQuadro.LightsFollow = .theSave
   ) throws -> DemoRig {
     let root = FileManager.default.temporaryDirectory
       .appendingPathComponent("ACM Demo \(UUID().uuidString)", isDirectory: true)
@@ -232,7 +240,7 @@ public enum DemoWriteFault: Sendable, CaseIterable {
     var devices: [String: Device] = [:]
     var attached: [AttachedDevice] = []
     for unit in units {
-      let device = try makeDevice(unit, gate: gate)
+      let device = try makeDevice(unit, gate: gate, lightsFollow: lightsFollow)
       devices[unit.serial] = device
       attached.append(AttachedDevice(id: unit.serial, transport: device.transport))
     }
@@ -259,8 +267,8 @@ public enum DemoWriteFault: Sendable, CaseIterable {
 
     return DemoRig(
       provider: SimulatedDeviceProvider(attached), environment: environment, ui: ui,
-      units: units, waitLimit: waitLimit, devices: devices, clock: clock, gate: gate,
-      store: store, pending: pending, lock: lock)
+      units: units, waitLimit: waitLimit, lightsFollow: lightsFollow, devices: devices,
+      clock: clock, gate: gate, store: store, pending: pending, lock: lock)
   }
 
   /// The models of a scenario, without a window: an `AppModel` on this rig
@@ -383,7 +391,9 @@ public enum DemoWriteFault: Sendable, CaseIterable {
   /// A simulator holding the unit's fixture behind a fault transport that
   /// gives it the fixture's readings. Everything `SimulatedQuadro.init`
   /// would trap on is checked first and thrown instead.
-  private static func makeDevice(_ unit: DemoUnit, gate: SaveDelayGate) throws -> Device {
+  private static func makeDevice(
+    _ unit: DemoUnit, gate: SaveDelayGate, lightsFollow: SimulatedQuadro.LightsFollow
+  ) throws -> Device {
     let halves = unit.serial.split(separator: "-", omittingEmptySubsequences: false)
     guard halves.count == 2,
       halves.allSatisfy({ half in
@@ -398,7 +408,7 @@ public enum DemoWriteFault: Sendable, CaseIterable {
     let content = try DemoFixtures.content(of: unit)
     let simulator = SimulatedQuadro(
       config: content.config.bytes, names: content.names.bytes, serial: unit.serial,
-      firmware: unit.firmware)
+      firmware: unit.firmware, lightsFollow: lightsFollow)
     return Device(
       simulator: simulator,
       transport: DemoFaultTransport(
@@ -490,7 +500,9 @@ extension DemoRig {
   /// Once the rig has a model, returns when the model has read the unit, or
   /// found that it cannot.
   public func attach(_ unit: DemoUnit, unreadable: Bool = false) async throws {
-    let device = try devices[unit.serial] ?? Self.makeDevice(unit, gate: gate)
+    let device =
+      try devices[unit.serial]
+      ?? Self.makeDevice(unit, gate: gate, lightsFollow: lightsFollow)
     devices[unit.serial] = device
     let labels = model?.labels ?? DeviceLabels(file: environment.directories.labelsFile)
     if let label = unit.label, labels.label(for: unit.serial) == nil {
@@ -782,8 +794,20 @@ private final class DemoPendingSaves: PendingSaves {
     try saves.record(reports, before: backup, for: serial)
   }
 
+  func record(
+    _ reports: Set<WriteStage>, before backup: BackupReference?, changesLighting: Bool,
+    for serial: String
+  ) throws(StoreError) {
+    if isClosed.withLock({ $0 }) { throw .io("the demo rig was discarded") }
+    try saves.record(reports, before: backup, changesLighting: changesLighting, for: serial)
+  }
+
   func backupBeforeUnsaved(for serial: String) -> BackupReference? {
     saves.backupBeforeUnsaved(for: serial)
+  }
+
+  func unsavedChangedLighting(for serial: String) -> Bool {
+    saves.unsavedChangedLighting(for: serial)
   }
 
   func unfinishedRestore(for serial: String) -> RestoreRecord? {

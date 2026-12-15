@@ -86,7 +86,8 @@ public struct DraftField: View {
     // The editing state belongs to one field: another field in the same
     // place starts with a state of its own.
     DraftFieldBody(
-      field: field, device: device, label: label, unit: unit ?? FieldLabels.unit(field) ?? "",
+      field: field, device: device, label: label,
+      unit: unit ?? FieldLabels.unit(field, in: device.draft.content) ?? "",
       hint: hint, prompt: prompt, step: step ?? FieldCommit.defaultStep(for: field),
       width: Self.width(width, of: field), style: style
     )

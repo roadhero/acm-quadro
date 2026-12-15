@@ -84,7 +84,7 @@ public struct StatusReport: Equatable, Sendable {
     self.bytes = bytes
   }
 
-  /// Both halves zero-padded to five digits, as printed on the device: `09090-10101`.
+  /// Both halves zero-padded to five digits, as printed on the device: `01234-56789`.
   public var serial: String {
     let halves = [bytes.be16(Offset.serial), bytes.be16(Offset.serial + 2)].map { half in
       let digits = String(half)

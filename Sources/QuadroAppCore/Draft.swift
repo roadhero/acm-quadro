@@ -15,6 +15,15 @@ public enum EditRejection: Error, Equatable, Sendable {
   /// A whole-config edit left the config with other counts of fans, sensor
   /// offsets or curve points than a device has.
   case wrongShape
+  /// A zone whose effect has no name here, or needs a computer: it is kept
+  /// as stored, and only its name, its place and its replacement are
+  /// edits. Also an effect or a source that cannot be chosen.
+  case notEditable
+  /// A zone the app cannot name is carried whole, and it was to be moved
+  /// to a place where the device holds another output or other flag bits
+  /// without a field: the move would change them with nothing to show it.
+  /// `zone` is where the record is.
+  case carriedWhole(zone: Int)
   case name(NameError)
   case parse(ParseRejection)
 }
@@ -28,6 +37,18 @@ public enum EditLabel: Equatable, Sendable {
   case revert
   /// Both values of one curve point, set together (`Draft.setCurvePoint`).
   case curvePoint(fan: Int, point: Int)
+  /// The three parts of one colour of a zone, set together (`Draft.setColour`).
+  case colour(zone: Int, slot: Int)
+  /// A zone's first LED and its count, set together (`Draft.setRange`).
+  case ledRange(zone: Int)
+  /// A zone given another effect, with that effect's initial settings.
+  case chooseEffect(zone: Int)
+  case setUpZone(zone: Int)
+  case removeZone(zone: Int)
+  /// Two zones exchanged, with their names.
+  case moveZone(zone: Int)
+  /// The whole lighting and the zone names taken from a lighting preset.
+  case applyLightPreset(name: String)
 }
 
 /// The editable copy of one device's settings: what the device held at the
@@ -47,6 +68,8 @@ public enum EditLabel: Equatable, Sendable {
   private enum Run: Equatable {
     case field(FieldID)
     case curvePoint(fan: Int, point: Int)
+    case colour(zone: Int, slot: Int)
+    case ledRange(zone: Int)
   }
 
   /// Well above the edits of a session; a step is about 1 kB.
@@ -93,7 +116,7 @@ public enum EditLabel: Equatable, Sendable {
   /// mode, a source and a flag.
   public func text(for field: FieldID, locale: Locale) -> String? {
     switch value(of: field) {
-    case .number(let raw): field.format?.string(raw, locale: locale)
+    case .number(let raw): content?.format(of: field)?.string(raw, locale: locale)
     case .text(let name): name
     default: nil
     }
@@ -122,7 +145,17 @@ public enum EditLabel: Equatable, Sendable {
     changes.count { change in
       switch change.field {
       case .sensorOffset, .sensorName: true
-      case .fan: false
+      case .fan, .strip, .light: false
+      }
+    }
+  }
+
+  /// The changed settings of the strip and of the zones, their names included.
+  public var lightingChangeCount: Int {
+    changes.count { change in
+      switch change.field {
+      case .strip, .light: true
+      case .fan, .sensorOffset, .sensorName: false
       }
     }
   }
@@ -148,13 +181,21 @@ public enum EditLabel: Equatable, Sendable {
 
   /// Stores a value. With `coalescing`, consecutive calls for one field are
   /// a single undo step: a drag, or a run of arrow-key nudges. A value equal
-  /// to the stored one is not an edit and adds no undo step.
+  /// to the stored one is not an edit and adds no undo step. An effect is
+  /// never stored alone: setting one is `chooseEffect`, and setting none is
+  /// `removeZone`.
   public func set(
     _ value: FieldValue, for field: FieldID, coalescing: Bool = false
   ) throws(EditRejection) {
     var edited = try editable()
     if let leader = Self.leaderMirrored(into: field, in: edited) {
       throw .followsLeader(fan: leader)
+    }
+    try Self.checkEditable(field, value, in: edited)
+    if case .light(let zone, .effect) = field, case .effect(let kind) = value {
+      guard edited.value(of: field) != value else { return }
+      if kind == .none { try removeZone(zone) } else { try chooseEffect(zone: zone, kind) }
+      return
     }
     try edited.store(value, in: field)
     record(edited, label: .field(field), run: coalescing ? .field(field) : nil)
@@ -177,6 +218,50 @@ public enum EditLabel: Equatable, Sendable {
       run: coalescing ? .curvePoint(fan: fan, point: point) : nil)
   }
 
+  /// Stores the three parts of one colour of a zone as one edit. With
+  /// `coalescing`, consecutive calls for the same zone and slot are a single
+  /// undo step: a drag. A part equal to the stored one is left as it is, so
+  /// changing the saturation alone keeps the stored hue. A part outside its
+  /// range, or a zone or slot the device does not have, throws and changes
+  /// nothing.
+  public func setColour(
+    zone: Int, slot: Int, _ colour: HSV, coalescing: Bool = false
+  ) throws(EditRejection) {
+    var edited = try editable()
+    try Self.checkEditable(.light(zone, .hue(slot: slot)), nil, in: edited)
+    // A part that is not changed is not stored again: a stored hue outside
+    // the turn stays while the saturation beside it is edited.
+    let parts: [(FieldID, Int)] = [
+      (.light(zone, .hue(slot: slot)), colour.hue),
+      (.light(zone, .saturation(slot: slot)), colour.saturation),
+      (.light(zone, .value(slot: slot)), colour.value),
+    ]
+    for (field, number) in parts {
+      guard let stored = edited.value(of: field) else { throw .wrongKind }
+      if stored != .number(number) { try edited.store(.number(number), in: field) }
+    }
+    record(
+      edited, label: .colour(zone: zone, slot: slot),
+      run: coalescing ? .colour(zone: zone, slot: slot) : nil)
+  }
+
+  /// Stores a zone's first LED, counted from 0, and its number of LEDs as
+  /// one edit. With `coalescing`, consecutive calls for the same zone are a
+  /// single undo step: a drag, or a run of arrow keys. A run that starts
+  /// before the first LED, has no LED or ends past the last one throws and
+  /// changes nothing.
+  public func setRange(
+    zone: Int, first: Int, count: Int, coalescing: Bool = false
+  ) throws(EditRejection) {
+    var edited = try editable()
+    try Self.checkEditable(.light(zone, .firstLED), nil, in: edited)
+    try edited.store(.number(first), in: .light(zone, .firstLED))
+    try edited.store(.number(count), in: .light(zone, .ledCount))
+    let most = Lighting.ledLimit - first
+    guard count <= most else { throw .parse(.aboveField(maximum: most)) }
+    record(edited, label: .ledRange(zone: zone), run: coalescing ? .ledRange(zone: zone) : nil)
+  }
+
   /// Stores what was typed into a field: a number in the field's format, or
   /// a name. Text that, trimmed, is exactly what the field shows
   /// (`text(for:locale:)`) is not an edit: nothing changes, nothing is
@@ -189,7 +274,7 @@ public enum EditLabel: Equatable, Sendable {
     let current = try editable()
     guard let shown = self.text(for: field, locale: locale) else { throw .wrongKind }
     guard text.trimmingCharacters(in: .whitespacesAndNewlines) != shown else { return }
-    guard let format = field.format else {
+    guard let format = current.format(of: field) else {
       try set(.text(text), for: field)
       return
     }
@@ -224,6 +309,111 @@ public enum EditLabel: Equatable, Sendable {
     record(edited, label: label, run: nil)
   }
 
+  /// Changes the lighting as a whole, with the eight zone names, as one
+  /// undo step: an effect chosen, a zone set up, removed or moved, a
+  /// lighting preset. A `body` that changes nothing adds no step. One that
+  /// leaves another count of zones, parameters, colours or names than a
+  /// device has is refused, and so is a changed name the table cannot hold;
+  /// a name `body` leaves alone is not set again, so its stored bytes stay.
+  /// What no field shows of a record, its output and its flag bits without
+  /// a field, belongs to the record's place: it is the device's as last
+  /// read, whatever `body` puts there (`holdingWhatHasNoField`).
+  public func editLighting(
+    _ label: EditLabel, _ body: (inout Lighting, inout [String]) -> Void
+  ) throws(EditRejection) {
+    var edited = try editable()
+    guard var lighting = edited.config.lighting else { throw .wrongShape }
+    let stored = FieldID.zones.map { edited.names.name(slot: NameTable.zoneSlot($0)) }
+    var names = stored
+    body(&lighting, &names)
+    guard names.count == FieldID.zones.count else { throw .wrongShape }
+    edited.config.lighting = lighting
+    guard Self.hasDeviceShape(edited.config) else { throw .wrongShape }
+    if let device { edited = edited.holdingWhatHasNoField(of: device) }
+    for (zone, name) in names.enumerated() where name != stored[zone] {
+      do {
+        try edited.names.setName(name, slot: NameTable.zoneSlot(zone))
+      } catch {
+        throw .name(error)
+      }
+    }
+    record(edited, label: label, run: nil)
+  }
+
+  /// Gives a zone another effect with that effect's initial settings. The
+  /// zone keeps its name and its LEDs and nothing else: a record is never
+  /// part one effect and part another. Only an effect that runs with no
+  /// computer can be chosen.
+  public func chooseEffect(zone: Int, _ kind: EffectKind) throws(EditRejection) {
+    guard FieldID.zones.contains(zone) else { throw .wrongKind }
+    guard let spec = EffectCatalogue.spec(kind) else { throw .notEditable }
+    try editLighting(.chooseEffect(zone: zone)) { lighting, _ in
+      lighting.records[zone] = spec.initialRecord(keeping: lighting.records[zone])
+    }
+  }
+
+  /// Gives a zone that is not used a rotating rainbow on the first run of
+  /// up to 15 LEDs that no zone covers, or on LEDs 1 to 15 when every LED
+  /// is covered. A zone in use is left alone.
+  public func setUpZone(_ zone: Int) throws(EditRejection) {
+    guard FieldID.zones.contains(zone) else { throw .wrongKind }
+    guard let rainbow = EffectCatalogue.spec(.rotatingRainbow) else { throw .notEditable }
+    try editLighting(.setUpZone(zone: zone)) { lighting, _ in
+      guard !lighting.records[zone].isInUse else { return }
+      let run = Self.firstFreeRun(in: lighting)
+      var record = lighting.records[zone]
+      record.firstLED = run.lowerBound
+      record.ledCount = run.count
+      lighting.records[zone] = rainbow.initialRecord(keeping: record)
+    }
+  }
+
+  /// Makes a zone "not used": first LED 0, one LED, no effect, no source,
+  /// smoothing 10 and 15, both curves from 0 to 100. Whatever else the
+  /// record holds stays.
+  public func removeZone(_ zone: Int) throws(EditRejection) {
+    guard FieldID.zones.contains(zone) else { throw .wrongKind }
+    try editLighting(.removeZone(zone: zone)) { lighting, _ in
+      lighting.records[zone] = lighting.records[zone].notUsed()
+    }
+  }
+
+  /// Exchanges two zones: their records and their names. A record the app
+  /// cannot name is carried whole, so it is not moved to a place where the
+  /// device holds other bytes where no field shows; it can be removed or
+  /// given an effect there.
+  public func moveZone(_ zone: Int, to other: Int) throws(EditRejection) {
+    guard FieldID.zones.contains(zone), FieldID.zones.contains(other) else { throw .wrongKind }
+    let current = try editable()
+    if let records = current.config.lighting?.records, let held = device?.config.lighting?.records,
+      records.count == held.count, records.indices.contains(max(zone, other))
+    {
+      for (from, to) in [(zone, other), (other, zone)] where from != to {
+        if !records[from].isNamed, !records[from].holdsWhatHasNoField(of: held[to]) {
+          throw .carriedWhole(zone: from)
+        }
+      }
+    }
+    try editLighting(.moveZone(zone: zone)) { lighting, names in
+      lighting.records.swapAt(zone, other)
+      names.swapAt(zone, other)
+    }
+  }
+
+  /// Gives the draft the lighting and the zone names of `preset`, as one
+  /// undo step. What no field shows stays the device's, as in every edit of
+  /// the lighting. A preset whose bytes are not a lighting's, or that has
+  /// not eight names, is refused, and so is a name the table cannot hold.
+  public func applyLightPreset(_ preset: LightPreset) throws(EditRejection) {
+    guard let lighting = preset.lighting, preset.zoneNames.count == FieldID.zones.count else {
+      throw .wrongShape
+    }
+    try editLighting(.applyLightPreset(name: preset.name)) { current, names in
+      current = lighting
+      names = preset.zoneNames
+    }
+  }
+
   /// Ends the current run of coalescing edits, so the next one starts a new
   /// undo step: called when a drag ends or an arrow key is released.
   public func endCoalescing() {
@@ -233,6 +423,16 @@ public enum EditLabel: Equatable, Sendable {
   public func undo() {
     guard !isLocked, let current = content, let step = undoSteps.popLast() else { return }
     redoSteps.append(Step(label: step.label, content: current))
+    openRun = nil
+    content = step.content
+    refresh()
+  }
+
+  /// Takes back the newest step and forgets it: Redo does not bring it
+  /// back. For an edit in progress that is given up, a drag that Escape
+  /// cancels.
+  public func discardLastStep() {
+    guard !isLocked, content != nil, let step = undoSteps.popLast() else { return }
     openRun = nil
     content = step.content
     refresh()
@@ -275,6 +475,11 @@ public enum EditLabel: Equatable, Sendable {
   ) {
     let keepsContent = !discardingEdits && isDirty
     let isAnotherRead = self.device != nil && self.device != device
+    // A kept draft holds its own lighting edits; lighting nobody edited
+    // follows the device, so that a write cannot put older lighting back.
+    if keepsContent, let read = self.device, let kept = content {
+      content = kept.followingUneditedLighting(readAs: read, of: device)
+    }
     self.device = device
     openRun = nil
     if discardingEdits || isAnotherRead {
@@ -282,6 +487,9 @@ public enum EditLabel: Equatable, Sendable {
       redoSteps = []
     }
     if !keepsContent { content = intended ?? device }
+    // Whatever the draft now holds, a kept edit or a content it was given,
+    // what no field shows of a zone is the device's as just read.
+    content = content?.holdingWhatHasNoField(of: device)
     refresh()
   }
 
@@ -300,12 +508,59 @@ public enum EditLabel: Equatable, Sendable {
     return content
   }
 
+  /// Refuses an edit of a field of a zone whose effect has no name here or
+  /// needs a computer, but its name; and a value that cannot be chosen: such
+  /// an effect, or a source without a name. `value` is `nil` for an edit
+  /// that stores only numbers.
+  private static func checkEditable(
+    _ field: FieldID, _ value: FieldValue?, in content: DraftContent
+  ) throws(EditRejection) {
+    guard case .light(let zone, let lightField) = field, lightField != .name,
+      let records = content.config.lighting?.records, records.indices.contains(zone)
+    else { return }
+    let kind = records[zone].kind
+    guard kind == .none || kind.isEditable else { throw .notEditable }
+    switch value {
+    case .effect(let chosen):
+      guard chosen == .none || chosen.isEditable else { throw .notEditable }
+    case .lightSource(let source):
+      if case .unknown = LightSource(raw: source.raw) { throw .notEditable }
+    case .number, .flag, .mode, .source, .text, nil:
+      break
+    }
+  }
+
+  /// The first run of up to 15 LEDs that no zone in use covers; LEDs 0 to
+  /// 14 when every LED is covered.
+  private static func firstFreeRun(in lighting: Lighting) -> Range<Int> {
+    let length = 15
+    var covered = [Bool](repeating: false, count: Lighting.ledLimit)
+    for record in lighting.records where record.isInUse && record.ledCount > 0 {
+      let first = max(0, record.firstLED)
+      let end = min(Lighting.ledLimit, record.firstLED + record.ledCount)
+      if first < end { for led in first..<end { covered[led] = true } }
+    }
+    guard let first = covered.firstIndex(of: false) else { return 0..<length }
+    var end = first
+    while end < covered.count, end - first < length, !covered[end] { end += 1 }
+    return first..<end
+  }
+
   /// Whether `config` has a device's four fans, four sensor offsets and
   /// sixteen points in every curve.
   private static func hasDeviceShape(_ config: QuadroConfig) -> Bool {
     let channels = FieldID.channels.count
     let points = FanField.curvePoints.count
-    return config.fans.count == channels && config.sensorOffsets.count == channels
+    let hasLightingShape =
+      config.lighting.map { lighting in
+        lighting.records.count == Lighting.recordCount
+          && lighting.records.allSatisfy {
+            $0.parameters.count == LEDRecord.parameterCount
+              && $0.colours.count == LEDRecord.colourCount
+          }
+      } ?? true
+    return hasLightingShape && config.fans.count == channels
+      && config.sensorOffsets.count == channels
       && config.fans.allSatisfy { fan in
         fan.controller.curve.temperatures.count == points
           && fan.controller.curve.outputs.count == points
@@ -375,6 +630,6 @@ public enum EditLabel: Equatable, Sendable {
       return
     }
     changes = DraftDiff.changes(from: device, to: content)
-    issues = DraftIssues.check(content, status: status)
+    issues = DraftIssues.check(content, status: status, device: device)
   }
 }

@@ -15,8 +15,12 @@ enum Symbols {
   static let unproven = "circle.dashed"
   static let ring = "circle"
   static let dot = "circle.fill"
+  static let moveUp = "arrow.up"
+  static let moveDown = "arrow.down"
   static let play = "play.fill"
   static let pause = "pause.fill"
+  static let add = "plus"
+  static let remove = "minus"
 
   /// A tone has a shape of its own as well as a colour, so the two never
   /// have to be told apart by colour alone.

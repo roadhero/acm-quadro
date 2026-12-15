@@ -10,6 +10,9 @@ public enum FieldLabels {
     switch field {
     case .sensorOffset(let sensor): "\(self.sensor(sensor)) offset"
     case .sensorName(let sensor): "\(self.sensor(sensor)) name"
+    case .strip(.isOn): "Strip"
+    case .strip(.brightness): "Strip brightness"
+    case .light(let zone, let lightField): "\(self.zone(zone)) \(setting(lightField))"
     case .fan(_, let fanField):
       switch fanField {
       case .name: "Name"
@@ -40,17 +43,34 @@ public enum FieldLabels {
   public static func inSentence(_ field: FieldID) -> String {
     let label = label(field)
     switch field {
-    case .sensorOffset, .sensorName: return label
-    case .fan: return label.prefix(1).lowercased() + label.dropFirst()
+    case .sensorOffset, .sensorName, .light: return label
+    case .fan, .strip: return label.prefix(1).lowercased() + label.dropFirst()
     }
   }
 
   /// The unit shown beside the field; `nil` for a field without one. A
   /// sensor offset is shown in °C, as the design does.
+  /// The same in `content`, where a number whose meaning is its effect's
+  /// has that effect's unit: a share of a zone is in percent.
+  public static func unit(_ field: FieldID, in content: DraftContent?) -> String? {
+    content?.isShareOfZone(field) == true ? "%" : unit(field)
+  }
+
   public static func unit(_ field: FieldID) -> String? {
     switch field {
     case .sensorOffset: "°C"
     case .sensorName: nil
+    case .strip(.isOn): nil
+    case .strip(.brightness): "%"
+    case .light(_, let lightField):
+      switch lightField {
+      case .hue: "°"
+      case .saturation, .value, .secondOutputLow, .secondOutputHigh: "%"
+      case .name, .firstLED, .ledCount, .effect, .source, .smoothingRising, .smoothingFalling,
+        .firstFollows, .secondFollows, .firstInputLow, .firstInputHigh, .firstOutputLow,
+        .firstOutputHigh, .secondInputLow, .secondInputHigh, .parameter, .option:
+        nil
+      }
     case .fan(_, let fanField):
       switch fanField {
       case .name, .mode, .source, .holdMinPower, .startBoost, .p, .i, .d: nil
@@ -96,6 +116,112 @@ public enum FieldLabels {
     switch field {
     case .fan(let fan, _): .fan(fan)
     case .sensorOffset, .sensorName: .sensors
+    case .strip, .light: .lighting
+    }
+  }
+
+  /// "Zone 3", counted from 1.
+  public static func zone(_ zone: Int) -> String { "Zone \(zone + 1)" }
+
+  /// The label with a zone's settings called what its effect calls them:
+  /// "Zone 1 speed", "Zone 1 reverse direction", "Zone 1 background hue",
+  /// where `label(_:)` can only say "Zone 1 setting 1". `content` is where
+  /// the zone's effect is read; without it, or for a field the effect has
+  /// no name for, the label is `label(_:)`'s.
+  public static func label(_ field: FieldID, in content: DraftContent?) -> String {
+    guard case .light(let zone, let lightField) = field,
+      case .effect(let kind)? = content?.value(of: .light(zone, .effect))
+    else { return label(field) }
+    let name = setting(lightField, of: kind)
+    return "\(self.zone(zone)) \(name.prefix(1).lowercased() + name.dropFirst())"
+  }
+
+  /// What a field of a zone is called on its own, as its control and its
+  /// row in the review have it, by the zone's effect: "Speed", "Reverse
+  /// direction", "Background hue", "Speed follows the sensor". A slot or a
+  /// bit the effect has no name for is called by its place.
+  public static func setting(_ field: LightField, of kind: EffectKind) -> String {
+    let spec = EffectCatalogue.spec(kind)
+    func curve(_ second: Bool) -> String {
+      spec.flatMap { EffectLabels.word(second ? $0.curves.1 : $0.curves.0) }
+        ?? (second ? "Second value" : "First value")
+    }
+    func colour(_ slot: Int) -> String {
+      spec.flatMap {
+        $0.colours.indices.contains(slot) ? EffectLabels.label($0.colours[slot]) : nil
+      } ?? "Colour \(slot + 1)"
+    }
+    switch field {
+    case .name: return "Name"
+    case .firstLED: return "First LED"
+    case .ledCount: return "Number of LEDs"
+    case .effect: return LightingCopy.effectColumn
+    case .source: return LightingCopy.sensor
+    case .smoothingRising: return "Smoothing, rising"
+    case .smoothingFalling: return "Smoothing, falling"
+    case .firstFollows: return "\(curve(false)) follows the sensor"
+    case .secondFollows: return "\(curve(true)) follows the sensor"
+    case .firstInputLow: return "\(curve(false)), from"
+    case .firstInputHigh: return "\(curve(false)), to"
+    case .firstOutputLow: return "\(curve(false)) at from"
+    case .firstOutputHigh: return "\(curve(false)) at to"
+    case .secondInputLow: return "\(curve(true)), from"
+    case .secondInputHigh: return "\(curve(true)), to"
+    case .secondOutputLow: return "\(curve(true)) at from"
+    case .secondOutputHigh: return "\(curve(true)) at to"
+    case .parameter(let slot):
+      return spec?.parameters.first { $0.slot == slot }
+        .flatMap { EffectLabels.label($0.parameter, of: kind) } ?? "Setting \(slot + 1)"
+    case .option(let bit):
+      return spec?.options.first { $0.mask == 1 << bit }
+        .flatMap { EffectLabels.label($0.option, of: kind) } ?? "Option \(bit + 1)"
+    case .hue(let slot): return "\(colour(slot)) hue"
+    case .saturation(let slot): return "\(colour(slot)) saturation"
+    case .value(let slot): return "\(colour(slot)) brightness"
+    }
+  }
+
+  /// What a field of a zone is, after the zone's name: "first LED",
+  /// "colour 2 hue". What a parameter or an option does depends on the
+  /// zone's effect, so those are named by their place.
+  private static func setting(_ field: LightField) -> String {
+    switch field {
+    case .name: "name"
+    case .firstLED: "first LED"
+    case .ledCount: "number of LEDs"
+    case .effect: "effect"
+    case .source: "sensor"
+    case .smoothingRising: "smoothing, rising"
+    case .smoothingFalling: "smoothing, falling"
+    case .firstFollows: "first value follows the sensor"
+    case .secondFollows: "second value follows the sensor"
+    case .firstInputLow: "first value, from"
+    case .firstInputHigh: "first value, to"
+    case .firstOutputLow: "first value at from"
+    case .firstOutputHigh: "first value at to"
+    case .secondInputLow: "second value, from"
+    case .secondInputHigh: "second value, to"
+    case .secondOutputLow: "second value at from"
+    case .secondOutputHigh: "second value at to"
+    case .parameter(let slot): "setting \(slot + 1)"
+    case .option(let bit): "option \(bit + 1)"
+    case .hue(let slot): "colour \(slot + 1) hue"
+    case .saturation(let slot): "colour \(slot + 1) saturation"
+    case .value(let slot): "colour \(slot + 1) brightness"
+    }
+  }
+
+  /// The name of an effect, "Not used" for a zone without one.
+  public static func effect(_ kind: EffectKind) -> String { EffectLabels.name(kind) }
+
+  /// What a zone follows: "None", "Sensor 2", "Flow", or "Source 21" for a
+  /// source without a name.
+  public static func lightSource(_ source: LightSource) -> String {
+    switch LightSource(raw: source.raw) {
+    case .none: LightingCopy.noSensor
+    case .sensor(let sensor): self.sensor(sensor)
+    case .flow: LightingCopy.flow
+    case .unknown(let raw): LightingCopy.source(Int(raw))
     }
   }
 
@@ -129,17 +255,24 @@ public enum FieldLabels {
 struct Wording {
   var locale: Locale
   var isSpoken = false
+  /// The content the fields are of, for a number whose format and unit are
+  /// its effect's; without one every field has its own.
+  var content: DraftContent?
+
+  private func format(of field: FieldID) -> FieldFormat? {
+    content.map { $0.format(of: field) } ?? field.format
+  }
 
   /// "90 %" or "90 percent"; "33.5 °C" or "33.5 degrees Celsius"; "1400".
   func value(_ raw: Int, of field: FieldID) -> String {
-    guard let format = field.format else { return signed(String(raw)) }
+    guard let format = format(of: field) else { return signed(String(raw)) }
     return withUnit(signed(format.string(raw, locale: locale)), of: field)
   }
 
   /// "35.0–41.0 °C" or "35.0 to 41.0 degrees Celsius", with the field's own
   /// decimals.
   func range(_ range: ClosedRange<Int>, of field: FieldID) -> String {
-    guard let format = field.format else {
+    guard let format = format(of: field) else {
       return span(range, signed("\(range.lowerBound)"), signed("\(range.upperBound)"))
     }
     let bounds = span(
@@ -186,17 +319,24 @@ struct Wording {
   }
 
   private func withUnit(_ number: String, of field: FieldID) -> String {
-    guard let unit = isSpoken ? Self.spokenUnit(of: field) : FieldLabels.unit(field) else {
-      return number
-    }
+    let unit =
+      isSpoken
+      ? Self.spokenUnit(of: field, in: content) : FieldLabels.unit(field, in: content)
+    guard let unit else { return number }
     return isSpoken ? "\(number) \(unit)" : ShownNumber.with(number, unit)
   }
 
   /// The unit as it is spoken; `nil` for a field without one.
   static func spokenUnit(of field: FieldID) -> String? {
-    switch FieldLabels.unit(field) {
+    spokenUnit(of: field, in: nil)
+  }
+
+  /// The same in `content` (`FieldLabels.unit(_:in:)`).
+  static func spokenUnit(of field: FieldID, in content: DraftContent?) -> String? {
+    switch FieldLabels.unit(field, in: content) {
     case "%": "percent"
     case "°C": "degrees Celsius"
+    case "°": "degrees"
     case "s": "seconds"
     case "K": "kelvin"
     case "rpm": "r p m"

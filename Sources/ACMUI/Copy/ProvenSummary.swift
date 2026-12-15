@@ -151,12 +151,21 @@ public enum ProvenSummary: Equatable, Sendable {
         : "Tested on a device and not confirmed."
     case .map(.confirmed):
       return "Layout confirmed."
+    case .map(.unconfirmed):
+      // An effect is drawn by the preview too, whose timing is no more
+      // than a guess until the effect was seen.
+      if case .light(_, .effect) = field {
+        return "This effect has not been seen on a strip. The preview’s timing is a guess."
+      }
+      return "This setting has not been seen on a strip."
     case .map(.partial):
       switch field {
       case .sensorOffset(0...1), .sensorName(0):
         return locationOnly
       case .sensorOffset, .sensorName:
         return "Read by position, not yet confirmed on this sensor."
+      case .strip, .light:
+        return "This setting has not been seen on a strip."
       // The place is confirmed and the value is not: the rest of fan 1,
       // and on fans 3 and 4 the curve and the startup temperature.
       case .fan(0, _), .fan(2...3, .curveTemperature), .fan(2...3, .curveOutput),

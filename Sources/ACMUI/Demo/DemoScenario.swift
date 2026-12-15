@@ -76,7 +76,7 @@ public struct DemoScenario: Identifiable, Sendable {
     }
   }
 
-  /// The scenario id: "3a" … "3br", "3s1" … "3s4".
+  /// The scenario id: "3a" … "3br", "3ca" … "3cv", "3s1" … "3s4".
   public let id: String
   public let caption: String
   /// In points: 1180×780 or 1000×720.
@@ -116,9 +116,18 @@ public struct DemoScenario: Identifiable, Sendable {
     self.arrange = arrange
   }
 
+  /// This scenario as one that is looked at by hand: an open menu, which
+  /// the app cannot photograph.
+  func byHand() -> DemoScenario {
+    DemoScenario(
+      id: id, caption: caption, size: size, dark: dark, increaseContrast: increaseContrast,
+      accent: accent, units: units, capture: .manual, surface: surface, expected: expected,
+      marksDemo: marksDemo, arrange: arrange)
+  }
+
   /// Every scenario, by area.
   public static var all: [DemoScenario] {
-    gallery + chrome + chart + fan + sensors + device + review + write + restore
+    gallery + chrome + chart + fan + sensors + lighting + device + review + write + restore
   }
 
   public static func named(_ id: String) -> DemoScenario? {

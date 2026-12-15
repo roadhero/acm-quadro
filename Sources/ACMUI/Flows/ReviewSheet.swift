@@ -1,4 +1,5 @@
 import AppKit
+import LightingPreview
 import QuadroAppCore
 import QuadroKit
 import SwiftUI
@@ -70,16 +71,19 @@ extension ReviewModel {
     var newIssues: [DraftIssue] = []
     var deviceHoldsBackup = false
     var failedRestore: RestoreFinishCopy.Standing?
+    // The draft's own issues, where the draft is what is listed.
+    var targetIssues: [DraftIssue]?
     func compare(with backup: Backup) {
       target = content(of: backup)
       changes = DraftDiff.changes(from: held, to: target)
-      newIssues = DraftIssues.check(target, status: device.live)
+      newIssues = DraftIssues.check(target, status: device.live, device: held)
       deviceHoldsBackup =
         device.snapshot.map { $0.config == backup.config && $0.names == backup.names } ?? false
     }
     switch kind {
     case .draft, .resave:
       target = device.draft.content ?? held
+      targetIssues = device.draft.content == nil ? nil : device.draft.issues
       changes = device.draft.changes
       newIssues = device.newIssues
       failedRestore = RestoreFinishCopy.standing(of: device)
@@ -88,12 +92,14 @@ extension ReviewModel {
     case .automaticRestore:
       if let backup = device.automaticBackup { compare(with: backup) }
     }
+    var facts = DeviceFacts(device, in: root.model)
+    facts.draftOnGoingBack = root.flows.draftOnGoingBack(on: device)
     return make(
       kind: kind, device: held, target: target, changes: changes, newIssues: newIssues,
-      facts: DeviceFacts(device, in: root.model), live: device.live,
+      facts: facts, live: device.live,
       passes: root.flows.plan(for: kind, on: device)?.passes.count ?? 0, locale: locale,
       timeZone: root.environment.timeZone, deviceHoldsBackup: deviceHoldsBackup,
-      failedRestore: failedRestore)
+      failedRestore: failedRestore, targetIssues: targetIssues)
   }
 
   private static func content(of backup: Backup) -> DraftContent {
@@ -387,6 +393,7 @@ struct ReviewSheetBody: View {
             valueRow(row)
           }
           notes(of: row)
+          if !row.detail.isEmpty { detail(of: row) }
         }
       }
     }
@@ -412,12 +419,15 @@ struct ReviewSheetBody: View {
   }
 
   private func valueRow(_ row: ChangeRows.Row) -> some View {
-    ReviewColumns(label: row.label, old: row.old, new: row.new)
-      .font(Typography.secondary)
-      .frame(minHeight: Metrics.row)
-      .accessibilityElement(children: .ignore)
-      .accessibilityAddTraits(.isStaticText)
-      .accessibilityLabel(row.spoken)
+    ReviewColumns(
+      label: row.label, old: row.old, new: row.new, oldSwatches: row.oldSwatches,
+      newSwatches: row.newSwatches, isOneSentence: ReviewColumns.isOneSentence(row.id)
+    )
+    .font(Typography.secondary)
+    .frame(minHeight: Metrics.row)
+    .accessibilityElement(children: .ignore)
+    .accessibilityAddTraits(.isStaticText)
+    .accessibilityLabel(row.spoken)
   }
 
   /// One row for the whole curve: both curves drawn across the two value
@@ -455,6 +465,42 @@ struct ReviewSheetBody: View {
           .accessibilityElement(children: .ignore)
           .accessibilityAddTraits(.isStaticText)
           .accessibilityLabel(point.spoken)
+      }
+    }
+  }
+
+  /// Under a changed effect: a disclosure to the settings and colours the
+  /// new effect has, which are only the draft's.
+  @ViewBuilder private func detail(of row: ChangeRows.Row) -> some View {
+    let isOpen = openCurves.contains(row.id)
+    Button {
+      openCurves.formSymmetricDifference([row.id])
+    } label: {
+      HStack(spacing: 4) {
+        DisclosureChevron(isOpen: isOpen)
+        Text(row.detailTitle ?? row.label)
+          .foregroundStyle(.secondary)
+        Spacer(minLength: 0)
+      }
+      .font(Typography.secondary)
+      .frame(minHeight: 20)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(row.detailTitle ?? row.label)
+    .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+    .accessibilityHint("Shows the new effect’s settings")
+    if isOpen {
+      ForEach(row.detail) { line in
+        ReviewColumns(
+          label: line.label, old: line.old, new: line.new, oldSwatches: line.oldSwatches,
+          newSwatches: line.newSwatches, labelInset: 20
+        )
+        .font(Typography.caption)
+        .frame(minHeight: 20)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isStaticText)
+        .accessibilityLabel(line.spoken)
       }
     }
   }
@@ -503,11 +549,18 @@ struct ReviewSheetBody: View {
 
 /// One row of the list in its three columns: the setting, what the device
 /// holds, and what it is to hold. A value too long for its column wraps.
-private struct ReviewColumns: View {
+struct ReviewColumns: View {
   let label: String
   let old: String
   let new: String
+  /// The colours of either side: one colour before its text, a list of
+  /// colours over it.
+  var oldSwatches: [ChangeRows.Swatch] = []
+  var newSwatches: [ChangeRows.Swatch] = []
   var labelInset: CGFloat = 0
+  /// The row has no device side and says one sentence over both value
+  /// columns (`isOneSentence(_:)`).
+  var isOneSentence = false
 
   var body: some View {
     HStack(alignment: .firstTextBaseline, spacing: Metrics.gap) {
@@ -515,14 +568,87 @@ private struct ReviewColumns: View {
         .foregroundStyle(.secondary)
         .padding(.leading, labelInset)
         .frame(maxWidth: .infinity, alignment: .leading)
-      Text(old)
-        .frame(width: Metrics.reviewValueColumn, alignment: .leading)
-      Text(new)
-        .fontWeight(.semibold)
-        .frame(width: Metrics.reviewValueColumn, alignment: .leading)
+      if isOneSentence {
+        value(new, newSwatches, width: Self.bothColumns)
+          .fontWeight(.semibold)
+      } else {
+        value(old, oldSwatches)
+        value(new, newSwatches)
+          .fontWeight(.semibold)
+      }
     }
     .fixedSize(horizontal: false, vertical: true)
     .padding(.vertical, 2)
+  }
+
+  /// The zones' order is one sentence, with nothing on the device's side:
+  /// its row runs over both value columns. By what the row is, not by an
+  /// empty side.
+  nonisolated static func isOneSentence(_ id: ChangeRows.Row.ID) -> Bool {
+    if case .zoneOrder = id { true } else { false }
+  }
+
+  /// The two value columns and the gap between them.
+  nonisolated static let bothColumns = 2 * Metrics.reviewValueColumn + Metrics.gap
+
+  /// Between a colour's swatch and its hex.
+  static let swatchGap: CGFloat = 4
+  /// Over a list's swatches, so that they stand with their own row and not
+  /// under the text of the row before.
+  static let swatchesTopGap: CGFloat = 4
+
+  /// One side. One colour: its swatch, then its text, on one line. A list
+  /// of colours: the swatches in a row, and the text under them.
+  @ViewBuilder private func value(
+    _ text: String, _ swatches: [ChangeRows.Swatch], width: CGFloat = Metrics.reviewValueColumn
+  ) -> some View {
+    Group {
+      if swatches.count == 1, let swatch = swatches.first {
+        HStack(alignment: .center, spacing: Self.swatchGap) {
+          ReviewSwatch(swatch: swatch)
+          Text(text)
+        }
+      } else {
+        VStack(alignment: .leading, spacing: 2) {
+          if !swatches.isEmpty {
+            HStack(spacing: 2) {
+              ForEach(Array(swatches.enumerated()), id: \.offset) { _, swatch in
+                ReviewSwatch(swatch: swatch)
+              }
+            }
+            .padding(.top, Self.swatchesTopGap)
+          }
+          Text(text)
+        }
+      }
+    }
+    .frame(width: width, alignment: .leading)
+  }
+}
+
+/// A colour of a row: 16 by 12 with an outline; hatched for a colour the
+/// app cannot draw. The text beside it says the colour, so it is no
+/// element of its own.
+struct ReviewSwatch: View {
+  let swatch: ChangeRows.Swatch
+  @Environment(\.accessibilitySettings) private var settings
+
+  static let size = CGSize(width: 16, height: 12)
+  private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 2) }
+
+  var body: some View {
+    ZStack {
+      switch swatch {
+      case .colour(let rgb): shape.fill(Color(rgb))
+      case .unknown:
+        Hatch().stroke(.secondary, lineWidth: settings.increaseContrast ? 2 : 1)
+          .clipShape(shape)
+      }
+      shape.strokeBorder(
+        Theme.ledOutline(settings), lineWidth: 1)
+    }
+    .frame(width: Self.size.width, height: Self.size.height)
+    .accessibilityHidden(true)
   }
 }
 

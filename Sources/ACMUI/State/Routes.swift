@@ -1,17 +1,18 @@
 import QuadroAppCore
 import QuadroKit
 
-/// One page of a device, in the order of ⌘1…⌘6. Fans are 0-based.
+/// One page of a device, in the order of the View menu's keys. Fans are
+/// 0-based.
 public enum Page: Hashable, Sendable {
   case fan(Int)
   case sensors, lighting, device
 }
 
 /// Whether the Lighting page is offered: listed in the sidebar and in the
-/// View menu. Off until the page has its settings to show, so that a
-/// release made meanwhile has no page with nothing on it.
+/// View menu, with the Lighting menu beside it. One place, so that a
+/// release that must go without the page can be made by one line.
 public enum LightingPageOffer {
-  public static let isOn = false
+  public static let isOn = true
 }
 
 /// What the Lighting page shows that is the window's and not the draft's:
@@ -74,6 +75,9 @@ public enum SheetRoute: Equatable, Sendable {
   case firstWriteNotice(serial: String, ReviewKind)
   case savePreset(serial: String, fan: Int)
   case renamePreset, deletePreset
+  /// The three sheets of the lighting presets.
+  case saveLightPreset(serial: String)
+  case renameLightPreset, deleteLightPreset
 }
 
 public enum PopoverRoute: Equatable, Sendable {

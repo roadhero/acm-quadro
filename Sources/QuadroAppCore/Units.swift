@@ -14,17 +14,38 @@ public struct FieldFormat: Equatable, Sendable {
   public var rawPerUnit: Int
   /// Digits shown after the decimal separator: 0, 1 or 2.
   public var fractionDigits: Int
-  /// What the field can hold: `0...65535` or `-32768...32767`.
+  /// What the field can hold: `0...65535`, `-32768...32767` or `0...255`.
   public var rawRange: ClosedRange<Int>
+  /// How the shown number comes from the raw one, where that is not a
+  /// division by `rawPerUnit`.
+  public var scale: Scale
 
-  init(rawPerUnit: Int, fractionDigits: Int, rawRange: ClosedRange<Int>) {
+  /// A shown number that is not the raw one divided by a power of ten. Each
+  /// is a whole number.
+  public enum Scale: Equatable, Sendable {
+    case decimal
+    /// Stored from 0, shown from 1.
+    case countedFromOne
+    /// A byte, 0...255, shown as a whole percent of 255.
+    case percentOfByte
+    /// A hue, of which 1535 is one turn, shown in whole degrees.
+    case degreesOfHue
+  }
+
+  init(
+    rawPerUnit: Int, fractionDigits: Int, rawRange: ClosedRange<Int>, scale: Scale = .decimal
+  ) {
     self.rawPerUnit = rawPerUnit
     self.fractionDigits = fractionDigits
     self.rawRange = rawRange
+    self.scale = scale
   }
 
   private static let unsigned = 0...65535
   private static let signed = -32768...32767
+  private static let byte = 0...255
+  /// The stored hue of 360 degrees.
+  private static let hueOfATurn = 1535
 
   /// A power in 0.01 %, shown in whole percent.
   public static let percent = FieldFormat(rawPerUnit: 100, fractionDigits: 0, rawRange: unsigned)
@@ -41,10 +62,57 @@ public struct FieldFormat: Equatable, Sendable {
   public static let kelvin = FieldFormat(rawPerUnit: 100, fractionDigits: 2, rawRange: unsigned)
   /// A plain whole number: P, I, D, rpm.
   public static let integer = FieldFormat(rawPerUnit: 1, fractionDigits: 0, rawRange: unsigned)
+  /// An LED of the strip: stored from 0, shown from 1.
+  public static let ledNumber = FieldFormat(
+    rawPerUnit: 1, fractionDigits: 0, rawRange: byte, scale: .countedFromOne)
+  /// A number of LEDs.
+  public static let ledCount = FieldFormat(rawPerUnit: 1, fractionDigits: 0, rawRange: byte)
+  /// A byte shown as a whole percent: 255 is 100, 218 is 85. A typed
+  /// percent is stored as the nearest byte.
+  public static let byteAsPercent = FieldFormat(
+    rawPerUnit: 1, fractionDigits: 0, rawRange: byte, scale: .percentOfByte)
+  /// A hue shown in whole degrees. A typed degree is stored as the hue at
+  /// or just below it, and that hue shows the degree again.
+  public static let hueDegrees = FieldFormat(
+    rawPerUnit: 1, fractionDigits: 0, rawRange: unsigned, scale: .degreesOfHue)
+  /// A plain value of 0 to 100 in one byte, without a unit.
+  public static let level = FieldFormat(rawPerUnit: 1, fractionDigits: 0, rawRange: byte)
+  /// A whole number in the units of a sensor, or a parameter of an effect.
+  public static let wholeUnits = FieldFormat(rawPerUnit: 1, fractionDigits: 0, rawRange: signed)
+
+  /// A share of a zone in tenths of a percent, shown in whole percent.
+  public static let tenthsAsPercent = FieldFormat(
+    rawPerUnit: 10, fractionDigits: 0, rawRange: signed)
+
+  /// The number shown for `raw` by a scale that is not decimal; `nil` for
+  /// the decimal one.
+  private func shown(_ raw: Int) -> Int? {
+    switch scale {
+    case .decimal: nil
+    case .countedFromOne: raw + 1
+    // To the nearest percent, halves up.
+    case .percentOfByte: (raw * 200 + 255) / 510
+    // The least degree whose stored hue is not below `raw`.
+    case .degreesOfHue: (raw * 360 + Self.hueOfATurn - 1) / Self.hueOfATurn
+    }
+  }
+
+  /// The raw value a typed whole number stands for, by a scale that is not
+  /// decimal.
+  private func raw(ofShown number: Int) -> Int {
+    switch scale {
+    case .decimal: number
+    case .countedFromOne: number - 1
+    // To the nearest byte, halves up.
+    case .percentOfByte: (number * 510 + 100) / 200
+    case .degreesOfHue: number * Self.hueOfATurn / 360
+    }
+  }
 
   /// `raw` rounded half away from zero to `fractionDigits`, with the locale's decimal separator and no unit.
   public func string(_ raw: Int, locale: Locale) -> String {
-    DecimalText.string(
+    if let shown = shown(raw) { return String(shown) }
+    return DecimalText.string(
       raw, rawPerUnit: rawPerUnit, fractionDigits: fractionDigits, locale: locale)
   }
 
@@ -85,7 +153,7 @@ public struct FieldFormat: Equatable, Sendable {
       weight /= 10
     }
     let magnitude = (tenths + 5) / 10
-    let raw = isNegative ? -magnitude : magnitude
+    let raw = raw(ofShown: isNegative ? -magnitude : magnitude)
 
     guard raw >= rawRange.lowerBound else { throw .belowField(minimum: rawRange.lowerBound) }
     guard raw <= rawRange.upperBound else { throw .aboveField(maximum: rawRange.upperBound) }
@@ -94,7 +162,8 @@ public struct FieldFormat: Equatable, Sendable {
 
   /// Whether `a` and `b` are shown as the same text, so that replacing one with the other is not an edit.
   public func displaysSame(_ a: Int, _ b: Int) -> Bool {
-    DecimalText.displayed(a, rawPerUnit: rawPerUnit, fractionDigits: fractionDigits)
+    if let shownA = shown(a), let shownB = shown(b) { return shownA == shownB }
+    return DecimalText.displayed(a, rawPerUnit: rawPerUnit, fractionDigits: fractionDigits)
       == DecimalText.displayed(b, rawPerUnit: rawPerUnit, fractionDigits: fractionDigits)
   }
 }

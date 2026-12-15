@@ -41,6 +41,17 @@ public enum ChangeRows {
       case field(FieldID)
       case curve(fan: Int)
       case point(fan: Int, point: Int)
+      /// Two zones exchanged.
+      case zoneOrder(Int, Int)
+      /// A zone's first LED and its number of LEDs, as one row.
+      case leds(zone: Int)
+      /// The colours of a zone's list, as one row.
+      case colours(zone: Int)
+      case colour(zone: Int, slot: Int)
+      /// One of a zone's two curves, as one row.
+      case followsSensor(zone: Int, second: Bool)
+      /// A setting of a newly chosen effect, under the effect's row.
+      case detail(FieldID)
     }
 
     public var id: ID
@@ -55,6 +66,19 @@ public enum ChangeRows {
     public var isCounted: Bool
     public var notes: [Note]
     public var curve: CurveChange?
+    /// The colours of either side, drawn before its text; empty for a row
+    /// that is not about a colour.
+    public var oldSwatches: [Swatch] = []
+    public var newSwatches: [Swatch] = []
+    /// The rows a disclosure under this one opens: the settings of a newly
+    /// chosen effect. None of them is counted.
+    public var detail: [Row] = []
+    /// What the disclosure is called: "Breathing — 5 settings".
+    public var detailTitle: String?
+    /// The fields a row of the lighting stands for: the two of a run of
+    /// LEDs, the three of a colour, every field of a zone whose effect
+    /// changes. Empty for a row of a fan or a sensor.
+    public var fields: [FieldID] = []
     /// "Maximum power, 100 percent, 90 percent": setting, on device, new.
     public var spoken: String
 
@@ -79,6 +103,10 @@ public enum ChangeRows {
       /// The fan's changed settings that its mode does not use.
       case unused(fan: Int)
       case sensors
+      /// The strip's own settings, and the order of the zones.
+      case strip
+      /// One zone that changes, counted from 0.
+      case zone(Int)
     }
 
     public var id: ID
@@ -142,17 +170,28 @@ public enum ChangeRows {
       groups.append(
         Group(id: .sensors, title: "Sensors", effect: nil, page: .sensors, rows: sensors))
     }
+    // The lighting after fans and sensors: the strip, then each zone that
+    // changes, each change as the person counts it.
+    groups += lightingGroups(device: device, target: target, changes: changes, locale: locale)
     return groups
   }
 
   /// A number with every digit its field stores, where the field's own
   /// text would round it away: "19.89 %", "−5.50 °C". Spoken, the unit is
   /// named. A field without a number format gives its plain number.
+  /// `content` is what the field is of, for a number whose format is its
+  /// effect's.
   static func exact(
-    _ raw: Int, of field: FieldID, locale: Locale, isSpoken: Bool = false
+    _ raw: Int, of field: FieldID, locale: Locale, isSpoken: Bool = false,
+    in content: DraftContent? = nil
   ) -> String {
-    let wording = Wording(locale: locale, isSpoken: isSpoken)
-    guard let format = field.format else { return wording.value(raw, of: field) }
+    let wording = Wording(locale: locale, isSpoken: isSpoken, content: content)
+    guard let format = content.map({ $0.format(of: field) }) ?? field.format else {
+      return wording.value(raw, of: field)
+    }
+    // A number shown on another scale than it is stored on has no digits
+    // to add: the stored number itself tells two such values apart.
+    guard format.scale == .decimal else { return "value \(raw)" }
     var digits = 0
     var scale = 1
     while scale < format.rawPerUnit {
@@ -167,7 +206,9 @@ public enum ChangeRows {
         + fraction
     }
     if raw < 0 { text = (isSpoken ? "minus " : "\u{2212}") + text }
-    let unit = isSpoken ? Wording.spokenUnit(of: field) : FieldLabels.unit(field)
+    let unit =
+      isSpoken
+      ? Wording.spokenUnit(of: field, in: content) : FieldLabels.unit(field, in: content)
     return unit.map { isSpoken ? "\(text) \($0)" : ShownNumber.with(text, $0) } ?? text
   }
 
@@ -210,8 +251,8 @@ private struct Builder {
   var live: StatusReport?
   var locale: Locale
 
-  private var shown: Wording { Wording(locale: locale) }
-  private var said: Wording { Wording(locale: locale, isSpoken: true) }
+  private var shown: Wording { Wording(locale: locale, content: target) }
+  private var said: Wording { Wording(locale: locale, isSpoken: true, content: target) }
 
   /// "Fan 1 — Front intake": the name the fan will have. A fan without a
   /// name, or named as its page is, is "Fan 4".
@@ -307,12 +348,14 @@ private struct Builder {
     case .mode(let mode): FieldLabels.mode(mode)
     case .source(let source): FieldLabels.source(source)
     case .text(let name): name.isEmpty ? "(empty)" : name
+    case .effect(let kind): FieldLabels.effect(kind)
+    case .lightSource(let source): FieldLabels.lightSource(source)
     }
   }
 
   private func number(_ raw: Int, of field: FieldID, isSpoken: Bool, isExact: Bool) -> String {
     isExact
-      ? ChangeRows.exact(raw, of: field, locale: locale, isSpoken: isSpoken)
+      ? ChangeRows.exact(raw, of: field, locale: locale, isSpoken: isSpoken, in: target)
       : (isSpoken ? said : shown).value(raw, of: field)
   }
 

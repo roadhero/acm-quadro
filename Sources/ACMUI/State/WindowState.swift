@@ -23,8 +23,37 @@ import QuadroKit
   private var lighting: [String: LightingSelection] = [:]
 
   /// The Lighting page's selection for the device with `serial`.
+  /// Its zone is always one a device has, whatever was set.
   public func lightingSelection(of serial: String) -> LightingSelection {
-    lighting[serial] ?? LightingSelection()
+    var selection = lighting[serial] ?? LightingSelection()
+    selection.zone = min(max(selection.zone, 0), Lighting.recordCount - 1)
+    return selection
+  }
+
+  /// "Preview at": the value the preview is asked to show a source at, in
+  /// the source's whole units, by device and source. The window's alone:
+  /// no part of the draft, not undone, in no review, and never sent.
+  private var previewValues: [String: [UInt16: Int]] = [:]
+
+  /// The devices whose preview Reduce Motion holds still until Play. The
+  /// window's, so that the card's button and the menu's item see and let
+  /// go of the same hold. What was chosen with Play and Pause is kept
+  /// beside it and not rewritten by it.
+  private var heldPreviews: Set<String> = []
+
+  public func previewIsHeld(on serial: String) -> Bool { heldPreviews.contains(serial) }
+
+  public func setPreviewHeld(_ isHeld: Bool, on serial: String) {
+    if isHeld { heldPreviews.insert(serial) } else { heldPreviews.remove(serial) }
+  }
+
+  public func previewValue(of source: LightSource, on serial: String) -> Int? {
+    previewValues[serial]?[source.raw]
+  }
+
+  /// `nil` goes back to the source's own reading.
+  public func setPreviewValue(_ value: Int?, of source: LightSource, on serial: String) {
+    previewValues[serial, default: [:]][source.raw] = value
   }
 
   public func setLightingSelection(_ selection: LightingSelection, of serial: String) {
@@ -254,6 +283,8 @@ import QuadroKit
     }
     removeAlerts { alert in alert.serial.map { !devices.contains($0) } ?? false }
     lighting = lighting.filter { devices.contains($0.key) }
+    previewValues = previewValues.filter { devices.contains($0.key) }
+    heldPreviews.formIntersection(devices)
 
     if let shown = route, devices.contains(shown.serial) { return }
     replaceRegistration(with: nil)
@@ -324,9 +355,9 @@ extension SheetRoute {
   fileprivate var serial: String? {
     switch self {
     case .review(let serial, _), .writing(let serial, _), .savePreset(let serial, _),
-      .firstWriteNotice(let serial, _):
+      .firstWriteNotice(let serial, _), .saveLightPreset(let serial):
       serial
-    case .renamePreset, .deletePreset: nil
+    case .renamePreset, .deletePreset, .renameLightPreset, .deleteLightPreset: nil
     }
   }
 }

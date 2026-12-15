@@ -52,6 +52,15 @@ public enum LightSource: Equatable, Hashable, Sendable {
   }
 }
 
+extension LightSource {
+  /// This source under its name: an `.unknown` whose word has a named case
+  /// is that case. Every other source is itself, a sensor the device lacks
+  /// too, so that it is still refused and never written as another.
+  var named: LightSource {
+    if case .unknown(let raw) = self { LightSource(raw: raw) } else { self }
+  }
+}
+
 /// A straight line from a source value to an output: the source's value at
 /// either end, in whole units, and the output there.
 public struct SourceCurve: Equatable, Sendable {
@@ -84,7 +93,11 @@ public struct LEDRecord: Equatable, Sendable {
   /// The whole word: the two switches that let the source drive a curve,
   /// and the effect's options in the low byte.
   public var flags: Int  // u16
-  public var source: LightSource
+  /// Held under its name: a source word that has one is never `.unknown`
+  /// here, so a source that was set equals the same one decoded.
+  public var source: LightSource {
+    didSet { source = source.named }
+  }
   public var smoothingRising: Int  // u8
   public var smoothingFalling: Int  // u8
   public var firstCurve: SourceCurve
@@ -111,7 +124,7 @@ public struct LEDRecord: Equatable, Sendable {
     self.ledCount = ledCount
     self.effectCode = effectCode
     self.flags = flags
-    self.source = source
+    self.source = source.named
     self.smoothingRising = smoothingRising
     self.smoothingFalling = smoothingFalling
     self.firstCurve = firstCurve
@@ -121,6 +134,24 @@ public struct LEDRecord: Equatable, Sendable {
   }
 
   public var isInUse: Bool { effectCode != 0 }
+
+  /// This record as a zone that is not used has it: the first LED alone,
+  /// no effect, no source, smoothing 10 and 15, both curves from 0 to 100.
+  /// Whatever else the record has stays: its parameters, its colours, its
+  /// flags and what no field shows.
+  public func notUsed() -> LEDRecord {
+    var record = self
+    record.firstLED = 0
+    record.ledCount = 1
+    record.effectCode = 0
+    record.source = .none
+    record.smoothingRising = 10
+    record.smoothingFalling = 15
+    let emptyCurve = SourceCurve(inputLow: 0, inputHigh: 100, outputLow: 0, outputHigh: 100)
+    record.firstCurve = emptyCurve
+    record.secondCurve = emptyCurve
+    return record
+  }
 }
 
 public struct StripSettings: Equatable, Sendable {

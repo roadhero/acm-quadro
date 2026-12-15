@@ -6,7 +6,7 @@ import QuadroKit
 
 /// An attached QUADRO with what IOKit knows about it.
 public struct IOKitDeviceInfo: Sendable {
-  /// As printed on the device: `09090-10101`.
+  /// As printed on the device: `01234-56789`.
   public var serial: String
   /// `kIOHIDLocationIDKey`: the USB port, stable across replugs; 0 if missing.
   public var locationID: Int

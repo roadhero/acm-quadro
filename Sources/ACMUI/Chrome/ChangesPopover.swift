@@ -13,7 +13,7 @@ struct ChangesPopoverModel: Equatable {
     device: DraftContent, draft: DraftContent, changes: [FieldChange], locale: Locale
   ) -> ChangesPopoverModel {
     ChangesPopoverModel(
-      heading: heading(changes.countedChanges),
+      heading: heading(changes.countedChanges(in: draft)),
       groups: ChangeRows.groups(
         device: device, target: draft, changes: changes, live: nil, locale: locale))
   }
@@ -38,6 +38,14 @@ struct ChangesPopoverModel: Equatable {
     case .field(let field): .field(field)
     case .curve: .chart
     case .point(_, let point): .tableCell(point: point, isOutput: true)
+    // The lighting's rows stand for several fields: the first of them.
+    case .zoneOrder(let zone, _): .field(.light(zone, .effect))
+    case .leds(let zone): .field(.light(zone, .firstLED))
+    case .colours(let zone): .field(.light(zone, .effect))
+    case .colour(let zone, let slot): .field(.light(zone, .hue(slot: slot)))
+    case .followsSensor(let zone, let second):
+      .field(.light(zone, second ? .secondFollows : .firstFollows))
+    case .detail(let field): .field(field)
     }
   }
 }

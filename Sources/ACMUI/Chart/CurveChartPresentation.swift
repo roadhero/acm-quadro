@@ -359,7 +359,7 @@ struct CurveChartPresentation: Equatable, Sendable {
       switch anchor {
       case .fan(inputs.fan, .curveTemperature), .fan(inputs.fan, .curveOutput):
         return (issue, anchor)
-      case .fan, .sensorOffset, .sensorName:
+      case .fan, .sensorOffset, .sensorName, .strip, .light:
         continue
       }
     }
@@ -434,7 +434,8 @@ private struct PredictedReading {
       let channel = inputs.channel, let deviceChannel = inputs.deviceChannel,
       channel != deviceChannel || content.config.sensorOffsets != device.config.sensorOffsets
     else { return nil }
-    output = Prediction.output(fan: inputs.fan, in: content, device: device, live: inputs.live)
+    output = Prediction.output(
+      fan: inputs.fan, in: content, device: device, live: inputs.live, issues: inputs.issues)
     sentence = Prediction.afterWrite(output, locale: inputs.locale)
     guard let live = inputs.live, channel.controller.mode.normalized == .curve,
       case .sensor(let sensor) = channel.controller.source.normalized

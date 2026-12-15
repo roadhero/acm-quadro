@@ -326,24 +326,25 @@ public struct Ladder: Sendable {
     }
     config.fans[Self.fan].setup.chartMaxRPM = rpm
 
-    let earlier = await transport.events.count
+    // The session reads the device again before it writes. The step writes
+    // the settings it read first with one of them changed, so a device that
+    // holds anything else by then is not written: every setting that
+    // changed in between would go back to what it was.
     let after: DeviceSnapshot
     do {
       after = try await recording { () async throws(SessionError) in
-        try await session.write(config)
+        try await session.write(
+          config, expecting: ReviewedState(config: before.config, names: before.names))
       }
     } catch {
+      if case .deviceChanged(let now) = error {
+        let held = now.config.decode().fans[Self.fan].setup.chartMaxRPM == rpm
+        return Self.changedBetweenReads(
+          from: before, to: now,
+          own: [ConfigOffset.fan1ChartSpeed, ConfigOffset.fan1ChartSpeed + 1],
+          target: held ? "chart speed \(rpm)" : nil)
+      }
       return Self.verdict(for: error)
-    }
-    // The session reads the device again before it writes and sends
-    // nothing when it finds the value there already: the device changed
-    // after this step's own read. A step that sent no set has shown nothing
-    // about a write, whatever the device holds.
-    let sent = await transport.events.dropFirst(earlier).contains { $0.name == "set" }
-    guard sent else {
-      return .inconclusive(
-        "nothing was sent: the device held chart speed \(rpm) by the time of the write, "
-          + "though not when this step first read it. Run the step again")
     }
     await transport.mark("verified")
     do {
@@ -362,16 +363,10 @@ public struct Ladder: Sendable {
       return .fail(
         "bytes 0x19 and 0x1a are \(Bench.hex(stored[0])) \(Bench.hex(stored[1])), not \(rpm)")
     }
-    let expected: Set<Int> = [
-      ConfigOffset.fan1ChartSpeed, ConfigOffset.fan1ChartSpeed + 1, ConfigOffset.checksum,
-      ConfigOffset.checksum + 1,
-    ]
-    let changed = after.config.bytes.indices.filter {
-      after.config.bytes[$0] != before.config.bytes[$0]
-    }
-    let stray = changed.filter { !expected.contains($0) }
-    guard stray.isEmpty else {
-      let offsets = stray.map { Bench.hex($0) }.joined(separator: " ")
+    if let offsets = Self.strayBytes(
+      from: before.config, to: after.config,
+      own: [ConfigOffset.fan1ChartSpeed, ConfigOffset.fan1ChartSpeed + 1])
+    {
       return .fail("bytes other than the chart speed and the checksum changed: \(offsets)")
     }
     return .pass
@@ -413,23 +408,22 @@ public struct Ladder: Sendable {
     lighting.strip.brightness = brightness
     config.lighting = lighting
 
-    let earlier = await transport.events.count
+    // As in `chart`: a device that holds anything else by the time of the
+    // write than this step read is not written.
     let after: DeviceSnapshot
     do {
       after = try await recording { () async throws(SessionError) in
-        try await session.write(config)
+        try await session.write(
+          config, expecting: ReviewedState(config: before.config, names: before.names))
       }
     } catch {
+      if case .deviceChanged(let now) = error {
+        let held = now.config.decodeLighting().strip.brightness == brightness
+        return Self.changedBetweenReads(
+          from: before, to: now, own: [ConfigOffset.stripBrightness],
+          target: held ? "brightness \(brightness)" : nil)
+      }
       return Self.verdict(for: error)
-    }
-    // The session reads the device again before it writes and sends nothing
-    // when it finds the value there already. A step that sent no set has
-    // shown nothing about a write.
-    let sent = await transport.events.dropFirst(earlier).contains { $0.name == "set" }
-    guard sent else {
-      return .inconclusive(
-        "nothing was sent: the device held brightness \(brightness) by the time of the write, "
-          + "though not when this step first read it. Run the step again")
     }
     await transport.mark("verified")
     do {
@@ -446,20 +440,57 @@ public struct Ladder: Sendable {
     guard Int(stored) == brightness else {
       return .fail("byte 0x18a is \(Bench.hex(stored)), not \(brightness)")
     }
-    let expected: Set<Int> = [
-      ConfigOffset.stripBrightness, ConfigOffset.checksum, ConfigOffset.checksum + 1,
-    ]
-    let stray = after.config.bytes.indices.filter {
-      after.config.bytes[$0] != before.config.bytes[$0] && !expected.contains($0)
-    }
-    guard stray.isEmpty else {
-      let offsets = stray.map { Bench.hex($0) }.joined(separator: " ")
+    if let offsets = Self.strayBytes(
+      from: before.config, to: after.config, own: [ConfigOffset.stripBrightness])
+    {
       return .fail("bytes other than the strip's brightness and the checksum changed: \(offsets)")
     }
     run.log(
       "the strip's brightness is stored as \(brightness); it was \(held). "
         + "LOOK AT THE STRIP and note what it shows")
     return .pass
+  }
+
+  /// Why a step that changes one setting sent nothing to a device that was
+  /// `before` at the step's read and is `now` at the write's own. `own` are
+  /// the bytes of the step's setting, and `target` names the step's value
+  /// when `now` holds it. A device that differs in that alone has the value
+  /// already, and the step has shown nothing about a write; any other
+  /// difference is another hand's, which the step would have written back
+  /// to what it first read.
+  private static func changedBetweenReads(
+    from before: DeviceSnapshot, to now: DeviceSnapshot, own: Set<Int>, target: String?
+  ) -> Verdict {
+    let offsets = now.config.bytes.indices.filter {
+      $0 < ConfigOffset.checksum && now.config.bytes[$0] != before.config.bytes[$0]
+    }
+    if let target, now.names == before.names, offsets.allSatisfy(own.contains) {
+      return .inconclusive(
+        "nothing was sent: the device held \(target) by the time of the write, "
+          + "though not when this step first read it. Run the step again")
+    }
+    var places: [String] = []
+    if !offsets.isEmpty {
+      places.append("at " + offsets.map { Bench.hex($0) }.joined(separator: " "))
+    }
+    if now.names != before.names { places.append("in its names") }
+    return .inconclusive(
+      "nothing was sent: the device changed between this step's two reads, "
+        + places.joined(separator: " and ") + ". "
+        + "The step writes what it first read and would have put those back as they were. "
+        + "Find what else writes to this device, then run the step again")
+  }
+
+  /// The offsets, as the tool prints them, at which `after` differs from
+  /// `before` outside the step's `own` bytes and the checksum; `nil` when
+  /// there are none. A step that changes one setting has to leave every
+  /// other byte: the session reads back what it sent, so this is a second
+  /// look at what was sent, by the bytes and not by the fields.
+  static func strayBytes(from before: ConfigBlob, to after: ConfigBlob, own: Set<Int>) -> String? {
+    let stray = after.bytes.indices.filter {
+      after.bytes[$0] != before.bytes[$0] && !own.contains($0) && $0 < ConfigOffset.checksum
+    }
+    return stray.isEmpty ? nil : stray.map { Bench.hex($0) }.joined(separator: " ")
   }
 
   private static func brightnessAlreadyStored(_ brightness: Int) -> String {

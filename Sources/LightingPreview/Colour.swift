@@ -43,7 +43,8 @@ extension HSV {
   }
 
   /// The stored colour nearest to `rgb`. A grey has hue 0. Its `rgb` is
-  /// within two steps of `rgb` in every channel, not always `rgb` itself.
+  /// `rgb` itself or one step from it in a channel, never more: of the
+  /// 16 777 216 colours 305 730 come back one step off.
   public init(nearest rgb: RGB8) {
     let (red, green, blue) = (Int(rgb.red), Int(rgb.green), Int(rgb.blue))
     let high = max(red, green, blue)

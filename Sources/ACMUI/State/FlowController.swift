@@ -18,6 +18,9 @@ import QuadroKit
     public var plan: WritePlan
     /// The backups stored during this write, newest first.
     public var backups: [Backup]
+    /// It changed a byte of the lighting, as the review it was confirmed
+    /// from showed the device.
+    public var changedLighting = false
   }
 
   /// The last write, once it is written and verified; `nil` from the moment
@@ -61,6 +64,9 @@ import QuadroKit
     /// backup. The draft may have been edited since.
     var sent: DraftContent
     var restoresAutomaticBackup: Bool
+    /// What was to be sent changed a byte of the lighting, as the device
+    /// was last read before the write.
+    var changedLighting: Bool
     /// The device's last read when the failure of this attempt was put on
     /// record: the failure's own read, or the one before the write when the
     /// device did not answer after it. A later read is another value.
@@ -157,7 +163,9 @@ import QuadroKit
   /// The restore of an earlier run each device's alert was queued about.
   @ObservationIgnored private var restoreAskedAbout: [String: UnfinishedRestore] = [:]
   @ObservationIgnored private var askedBeforeTheDraftsReview: [String: ReviewKind] = [:]
-  @ObservationIgnored private var answeredAboutAnotherUnit: Set<String> = []
+  /// By device, the backup the answer was about: an answer about one
+  /// backup of another unit is none about another.
+  @ObservationIgnored private var answeredAboutAnotherUnit: [String: Backup.ID] = [:]
   /// The firmware versions the notice before a write to hardware was
   /// accepted for in this run, whatever became of the record.
   @ObservationIgnored private var noticeAccepted: Set<Int> = []
@@ -301,6 +309,12 @@ import QuadroKit
 
     let listedBefore = Set(model.backups.backups.map(\.id))
     let issuesBefore = IssueSnapshot(device)
+    // Asked before the write: after it the device has what was sent.
+    // Storing again what a failed write left on the device changes no
+    // byte, and is still the write that changed the lighting.
+    let changedLighting =
+      changesLighting(kind, on: device)
+      || (kind == .resave && unconfirmedWriteChangedLighting(on: device))
     confirming = device.id
     writeStarted = (environment.uptime(), plan)
     defer {
@@ -319,11 +333,15 @@ import QuadroKit
 
     let outcome: WriteOutcome
     switch kind {
-    case .draft, .resave: outcome = await device.write()
+    // The write of a draft that holds another unit's settings names the
+    // backup the question was answered for; the model refuses it without.
+    case .draft, .resave:
+      outcome = await device.write(answeredFor: answeredAboutAnotherUnit[device.id])
     case .restore(let confirmation): outcome = await device.restore(confirmation)
     case .automaticRestore:
       if let confirmation = device.confirmationForRestoringAutomaticBackup() {
-        outcome = await device.restoreAutomaticBackup(confirmation)
+        outcome = await device.restoreAutomaticBackup(
+          confirmation, answeredFor: answeredAboutAnotherUnit[device.id])
       } else {
         outcome = .refused(.nothingToWrite)
       }
@@ -334,7 +352,8 @@ import QuadroKit
     // quitting under it any more, before its outcome is shown.
     window.quitUnderWrite = nil
     let attempt = Attempt(
-      plan: plan, sent: sent, restoresAutomaticBackup: kind == .automaticRestore)
+      plan: plan, sent: sent, restoresAutomaticBackup: kind == .automaticRestore,
+      changedLighting: changedLighting)
     conclude(
       outcome, of: kind, attempt, on: device, listedBefore: listedBefore,
       issuesBefore: issuesBefore)
@@ -469,7 +488,7 @@ import QuadroKit
       if let kind = askedBeforeTheDraftsReview.removeValue(forKey: device.id),
         device.restoreGivenUp == confirmation.backup, device.draft.isDirty
       {
-        answeredAboutAnotherUnit.insert(device.id)
+        answeredAboutAnotherUnit[device.id] = confirmation.backup.id
         openWriteReview(kind, on: device)
         return
       }
@@ -544,7 +563,7 @@ import QuadroKit
     if device.unfinishedRestore == nil {
       // The question about another unit was answered for that restore.
       restoreAskedAbout[device.id] = nil
-      answeredAboutAnotherUnit.remove(device.id)
+      answeredAboutAnotherUnit[device.id] = nil
       askedBeforeTheDraftsReview[device.id] = nil
       if askedAboutRestore.contains(device.id), device.unsavedReports.isEmpty,
         device.failure == nil
@@ -590,10 +609,37 @@ import QuadroKit
     rereadSinceFailure.formIntersection(serials)
     askedAboutRestore.formIntersection(serials)
     firstReadsSeen = firstReadsSeen.filter { serials.contains($0.key) }
-    answeredAboutAnotherUnit.formIntersection(serials)
+    answeredAboutAnotherUnit = answeredAboutAnotherUnit.filter { serials.contains($0.key) }
     restoreAskedAbout = restoreAskedAbout.filter { serials.contains($0.key) }
     askedBeforeTheDraftsReview = askedBeforeTheDraftsReview.filter { serials.contains($0.key) }
     if !forgotten.isEmpty { standingRevision += 1 }
+  }
+
+  /// Whether the write of `device` that was confirmed and did not end
+  /// written changed the lighting: what is said of a save that is not
+  /// confirmed then adds the sentence on the lights. It is so when the
+  /// attempt of this run changed it, or when the device's record of its
+  /// unsaved settings says an earlier write did: after a relaunch, and
+  /// under a later write that changed none and failed too.
+  public func unconfirmedWriteChangedLighting(on device: DeviceModel) -> Bool {
+    _ = standingRevision
+    return Self.leftLightingUnsaved(attempts[device.id], on: device)
+  }
+
+  /// What going back to the backup from before the write does with the
+  /// draft of `device`: the model's decision, with the answer to the
+  /// question about another unit given in this run.
+  public func draftOnGoingBack(on device: DeviceModel) -> DraftOnGoingBack {
+    _ = standingRevision
+    return device.draftOnGoingBack(answeredFor: answeredAboutAnotherUnit[device.id])
+  }
+
+  /// The lighting is in the settings: an attempt that changed it counts
+  /// only while the settings are among what is not saved. With the names
+  /// alone left, the lights show what was written.
+  private static func leftLightingUnsaved(_ attempt: Attempt?, on device: DeviceModel) -> Bool {
+    (attempt?.changedLighting == true && device.unsavedReports.contains(.config))
+      || device.unsavedChangedLighting
   }
 
   /// What the alerts about the failed write on record for `device` say of
@@ -653,6 +699,7 @@ import QuadroKit
     var equalsBackupNow: Bool?
     var reread: FailureCopy.Reread?
     var restoreStillToWrite: Set<WriteStage>?
+    var deletesBackupOfRestore: FailureCopy.RestoreBackupLoss?
     var failure = device?.failure
     var leadsToTheDraftsReview = false
     switch route {
@@ -696,16 +743,37 @@ import QuadroKit
     case .deleteBackup(let backup, _):
       // The failed write whose Restore Backup… would use this backup.
       failure = model.devices.compactMap(\.failure).first { $0.backup.id == backup.id }
+      // A restore on record that names this backup, as each listed
+      // device's model has it: held in memory, to finish the restore with
+      // until the app quits, or not held. A run that sends nothing
+      // finishes none. A model that has nothing left to send of it says
+      // nothing, though the record may still stand.
+      let held = model.devices.compactMap { $0.holdsBackupOfRestoreOnRecord(backup) }
+      if !held.isEmpty {
+        deletesBackupOfRestore =
+          held.contains(true) && !model.isReadOnly ? .untilTheAppQuits : .forGood
+      } else if !model.devices.contains(where: { $0.id == backup.serial }),
+        model.ownRestoreOnRecordNames(backup)
+      {
+        // The record alone is asked only of a unit that is not listed in
+        // this run: a listed one has answered above.
+        deletesBackupOfRestore = .forGood
+      }
     case .verifyFailed, .disconnected, .writeFailed, .backupFailed, .nothingSent, .quit:
       break
     }
     let text = FailureCopy.alert(
       for: route, failure: failure, plan: plan,
-      facts: device.map { DeviceFacts($0, in: model) } ?? Self.noDevice,
+      facts: device.map {
+        var facts = DeviceFacts($0, in: model)
+        facts.unconfirmedWriteChangedLighting = Self.leftLightingUnsaved(attempt, on: $0)
+        return facts
+      } ?? Self.noDevice,
       restoresAutomaticBackup: attempt?.restoresAutomaticBackup ?? false,
       deviceEqualsBackupNow: equalsBackupNow, reread: reread,
       restoreStillToWrite: restoreStillToWrite, leadsToTheDraftsReview: leadsToTheDraftsReview,
-      locale: locale, timeZone: environment.timeZone)
+      deletesBackupOfRestore: deletesBackupOfRestore,
+      sent: attempt?.sent, locale: locale, timeZone: environment.timeZone)
     // Started read-only, an alert offers nothing that would be refused.
     let worded = saying(which: route, in: text, locale)
     return model.isReadOnly ? Self.withoutWrites(worded) : worded
@@ -912,6 +980,14 @@ import QuadroKit
   /// The review of the draft, as `.draft` or `.resave`.
   private func openWriteReview(_ kind: ReviewKind, on device: DeviceModel) {
     guard window.sheet == nil, commitPendingEdit() else { return }
+    // A draft was set against readings. While they have stopped arriving,
+    // or none has come yet, its review does not open: the header and the
+    // menu offer none then, and a button of an alert that leads here is
+    // told why in the page's row.
+    if let held = heldByReadings(kind, on: device) {
+      window.notice = .refused(held)
+      return
+    }
     // Finishing a restore of another unit's backup sends that unit's
     // settings. The question about that is skipped only where the record
     // says it was answered. Every restore the app starts has it so: the
@@ -938,8 +1014,8 @@ import QuadroKit
     if readOnly(device) == nil, let restore = device.unfinishedRestore,
       case .givenUp = restore.standing, device.draft.isDirty,
       restore.backupSerial != device.id, !restore.crossUnitConfirmed,
-      !answeredAboutAnotherUnit.contains(device.id),
       let backup = device.restoreGivenUp,
+      answeredAboutAnotherUnit[device.id] != backup.id,
       let confirmation = device.confirmation(forRestoring: backup)
     {
       askedBeforeTheDraftsReview[device.id] = kind
@@ -957,6 +1033,23 @@ import QuadroKit
       return
     }
     openReview(kind, on: device)
+  }
+
+  /// Why the review of `kind` waits for readings; `nil` when it does not.
+  /// Only a write of the draft waits, by the rule the views have
+  /// (`DeviceFacts.readingsHoldTheDraftsWrite`): storing again what a
+  /// failed write left, finishing a restore and going back to a backup put
+  /// settings where they belong whatever the readings say.
+  func heldByReadings(_ kind: ReviewKind, on device: DeviceModel) -> String? {
+    guard kind == .draft else { return nil }
+    var facts = DeviceFacts(device, in: model)
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = environment.timeZone
+    facts.today = calendar.startOfDay(for: environment.now())
+    // What was typed and not entered has been entered by now.
+    guard facts.readingsHoldTheDraftsWrite(draftIsDirty: device.draft.isDirty, hasPendingEdit: false)
+    else { return nil }
+    return facts.readingsRefusal(locale: environment.locale, timeZone: environment.timeZone)
   }
 
   /// Whether a review opened.
@@ -1104,7 +1197,8 @@ import QuadroKit
       standingRevision += 1
       written = Written(
         serial: device.id, plan: attempt.plan,
-        backups: model.backups.backups(for: device.id).filter { !listedBefore.contains($0.id) })
+        backups: model.backups.backups(for: device.id).filter { !listedBefore.contains($0.id) },
+        changedLighting: attempt.changedLighting)
       // The outcome and what the write brought, as one announcement: a
       // second one would cut the first off.
       announce(

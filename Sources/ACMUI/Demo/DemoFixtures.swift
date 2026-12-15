@@ -32,6 +32,40 @@ public enum DemoFixtures {
   public static let unverifiedFirmware = DemoUnit(
     serial: workstation.serial, firmware: 1041, label: workstation.label)
 
+  /// A unit with the lighting a QUADRO is delivered with: six zones over
+  /// all 90 LEDs, and a colour of zone 5 that cannot be drawn.
+  public static let factoryLit = DemoUnit(
+    serial: "01236-00090", firmware: 1034, label: "Factory lighting")
+  /// A unit whose zone 3 has an effect this app does not know (code 6).
+  public static let unknownEffect = DemoUnit(
+    serial: "01236-00006", firmware: 1034, label: "Unknown effect")
+  /// A unit whose zone 3 has an effect that a computer feeds: Sound bars.
+  public static let computerFed = DemoUnit(
+    serial: "01236-00021", firmware: 1034, label: "Needs a computer")
+  /// A unit whose zone 2 has a speed of 150, outside 1 to 100.
+  public static let outsideRange = DemoUnit(
+    serial: "01236-00150", firmware: 1034, label: "Outside its range")
+
+  /// A unit whose zone 2 follows a source this app has no name for, with
+  /// its first curve switched on.
+  public static let unknownSource = DemoUnit(
+    serial: "01236-00121", firmware: 1034, label: "Unknown source")
+  /// The source of `unknownSource`'s zone 2, as stored.
+  public static let unknownSourceRaw: UInt16 = 21
+
+  /// A unit whose strip is switched off.
+  public static let stripOff = DemoUnit(
+    serial: "01236-00100", firmware: 1034, label: "Shelf")
+  /// A unit with no zone in use.
+  public static let noZones = DemoUnit(
+    serial: "01236-00200", firmware: 1034, label: "Spare")
+
+  /// The effect code of `unknownEffect`'s zone 3.
+  public static let unknownEffectCode = 6
+  /// How many LEDs the strip of a unit of the frames has; the unit with
+  /// the factory lighting has all 90.
+  public static let ledsOnTheStrip = DemoLighting.ledsOnTheStrip
+
   /// 2026-11-23 14:02:12 UTC: when a rig starts, and so when its units are
   /// read. One second after the newest backup of `backups()`, the 14:02:11
   /// of the frames: a backup is named by its second, and a write at that
@@ -61,7 +95,17 @@ public enum DemoFixtures {
   /// The config and names a unit starts with: those of the frames, with the
   /// fan names of the test bench for the unit with its serial.
   public static func content(of unit: DemoUnit) throws -> (config: ConfigBlob, names: NameTable) {
-    try (unit.serial == testBench.serial ? testBenchContent : workstationContent).get()
+    switch unit.serial {
+    case testBench.serial: try testBenchContent.get()
+    case factoryLit.serial: try factoryLitContent.get()
+    case unknownEffect.serial: try unknownEffectContent.get()
+    case computerFed.serial: try computerFedContent.get()
+    case outsideRange.serial: try outsideRangeContent.get()
+    case unknownSource.serial: try unknownSourceContent.get()
+    case stripOff.serial: try stripOffContent.get()
+    case noZones.serial: try noZonesContent.get()
+    default: try workstationContent.get()
+    }
   }
 
   /// The fixture's four backups, newest first.
@@ -107,6 +151,36 @@ public enum DemoFixtures {
     content.fanNames = ["Bottom", "Top", "Rear", ""]
     return try content.reports()
   }
+  private static let factoryLitContent = Result {
+    var content = Content()
+    content.hasFactoryLighting = true
+    return try content.reports()
+  }
+  private static let unknownEffectContent = Result {
+    try Content().reports { $0.records[2].effectCode = unknownEffectCode }
+  }
+  private static let computerFedContent = Result {
+    try Content().reports { $0.records[2].effectCode = EffectKind.computerFed(.soundBars).code }
+  }
+  private static let outsideRangeContent = Result {
+    try Content().reports { $0.records[1].parameters[0] = 150 }
+  }
+  private static let unknownSourceContent = Result {
+    try Content().reports {
+      $0.records[1].source = LightSource(raw: unknownSourceRaw)
+      $0.records[1].flags |= 0x4000
+    }
+  }
+  private static let stripOffContent = Result {
+    try Content().reports { $0.strip.isOff = true }
+  }
+  private static let noZonesContent = Result {
+    try Content().reports { lighting in
+      for zone in lighting.records.indices {
+        lighting.records[zone] = lighting.records[zone].notUsed()
+      }
+    }
+  }
   private static let builtBackups = Result {
     try [
       backup(at: clock - 1, origin: .automatic) { content in
@@ -142,13 +216,22 @@ public enum DemoFixtures {
     var config = DemoFixtures.config
     var fanNames = ["Intake", "Exhaust", "Radiator", ""]
     var sensorNames = ["Water in", "Water out", "Ambient", ""]
+    /// The lighting and the zone names of the bundled settings in place
+    /// of the demo's four zones.
+    var hasFactoryLighting = false
 
     /// The two reports, patched onto the demo baseline. Followers are given
     /// their leader's mirrored settings (`QuadroConfig.syncFollowers`).
-    func reports() throws -> (config: ConfigBlob, names: NameTable) {
-      var (blob, names) = try DemoDevice.baseline()
+    func reports(
+      relight: ((inout Lighting) -> Void)? = nil
+    ) throws -> (config: ConfigBlob, names: NameTable) {
+      var (blob, names) = try hasFactoryLighting ? DemoDevice.baseline() : DemoDevice.content()
       var synced = config
       synced.syncFollowers()
+      if let relight, var lighting = blob.decode().lighting {
+        relight(&lighting)
+        synced.lighting = lighting
+      }
       try blob.apply(synced)
       for (fan, name) in fanNames.enumerated() {
         try names.setName(name, slot: NameTable.fanSlot(fan))

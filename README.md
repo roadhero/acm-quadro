@@ -6,9 +6,10 @@ ACM is an unofficial macOS configurator for the Aqua Computer QUADRO fan control
 
 ## Status
 
-- Version 0.1.2. Early software; see [`CHANGELOG.md`](./CHANGELOG.md).
+- Version 0.2.0. Early software; see [`CHANGELOG.md`](./CHANGELOG.md).
 - Tested on hardware, on one unit with firmware 1034: reading; writing and writing back a setting; persistence across a power cycle; restore; and, with a fan and a temperature sensor connected, writing a fan's mode, its curve and names, after which the fan followed the sensor through the written curve.
 - Not yet shown: every other setting, any other unit, any other firmware.
+- Lighting for the LED strip of a QUADRO that runs on its own is new in 0.2.0. It has been tried on the simulated demo device only. The layout of the lighting settings is not confirmed, no lighting setting has been written to an LED strip, every lighting setting is marked "Not yet confirmed", and after a write that changes the lighting the app says that it cannot see the LEDs. The Lighting page is on ⌘6; the Device page moved from ⌘6 to ⌘7.
 - With no flags the app runs on a simulated demo device and touches no hardware.
 - This release is source only. Build it with the steps below. The test suite is not part of this source release.
 
@@ -30,11 +31,13 @@ export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 
 ```bash
 Scripts/bundle.sh                                # builds in release and writes .build/ACM.app, ad-hoc signed
-.build/ACM.app/Contents/MacOS/ACM --check-demo   # no window: one write and one restore on the demo device
+.build/ACM.app/Contents/MacOS/ACM --check-demo   # no window: writes and restores on the demo device, see below
 open -n .build/ACM.app                           # the app on the demo device
 ```
 
 The demo device is a simulated QUADRO. Writes to it go through the same code as writes to hardware, and nothing is sent to a real device. The window says so in a banner.
+
+`--check-demo` runs, on that simulated device, a write and its restore, a write with a fault that the read-back has to find, a write that changes the lighting and its restore, a write of the names, and a write that has to be refused. It prints each step and ends with the first that fails.
 
 ## Real hardware
 
@@ -50,7 +53,7 @@ Before a write, with `--hardware`, the app:
 - reads the device and validates what it read: length, report ID and checksum;
 - stores a backup of the settings and the names. Without a stored backup nothing is sent;
 - shows a review of every change, with a warning for a setting that can stop a fan or keep it from running;
-- before the first write, and again on a firmware it was not accepted for, shows a notice that has to be accepted.
+- before the first write, and again on a firmware it was not accepted for, shows a notice that has to be accepted. Before the first write that changes the lighting it shows the notice once more, with a line about the lighting.
 
 After a write it reads the device back and compares. When a write fails it says what a fresh read of the device shows and offers to restore the backup. Any backup can be restored from the Device page.
 
@@ -63,9 +66,9 @@ The app does not know what is connected to a channel. It warns, and it still wri
 | `--hardware`, `--hardware-read-only` | `~/Library/Application Support/ACM`      |
 | Demo device                          | `~/Library/Application Support/ACM Demo` |
 
-In that folder, `Backups/<serial>/<stamp>/` holds one backup of a device: `config.bin`, `names.bin` and `info.json`. On real hardware, `Logs/<launch>/<serial>/` holds every exchange with a device: a numbered `.bin` file each, and one line each in `log.txt`.
+In that folder, `Backups/<serial>/<stamp>/` holds one backup of a device: `config.bin`, `names.bin` and `info.json`. `LightPresets/` holds the lighting presets, one file each, apart from the fan presets in `Presets/`; `strip-lengths.json` holds how many LEDs the strip of each device is said to have, which the app uses for its preview only. On real hardware, `Logs/<launch>/<serial>/` holds every exchange with a device: a numbered `.bin` file each, and one line each in `log.txt`.
 
-Going back to an older version is not supported. The app's own record of an unfinished write or restore (`pending.json` in that folder) is not interchangeable between versions: once 0.1.2 has written it, 0.1.1 does not read it. Version 0.1.2 reads what 0.1.1 wrote. Backups have the same format in both versions.
+Going back to an older version is not supported. The app's own record of an unfinished write or restore (`pending.json` in that folder) is not interchangeable between versions: once 0.1.2 has written it, 0.1.1 does not read it. A newer version reads what an older one wrote: 0.2.0 reads what 0.1.2 wrote. Backups have the same format in all three versions, and a backup always held the lighting settings.
 
 ### Recovery
 
@@ -85,7 +88,7 @@ The package also builds `quadro-bench`, an engineering tool with fewer safeguard
 
 **What ACM does to limit harm.** Before any write it reads the device, validates it and stores a backup. It shows a review of every change and warns about a setting that can stop a fan. It reads the device back after writing, and it can restore the backup. It has a read-only mode. It runs on a simulated demo device unless it is started with an explicit hardware flag. These steps reduce the risk. They do not remove it.
 
-**What has been tested.** Version 0.1.2 is early software. Tested on hardware, on one unit with firmware 1034: reading; writing and writing back a setting; persistence across a power cycle; restore; and, with a fan and a temperature sensor connected, writing a fan's mode, its curve and names, after which the fan followed the sensor through the written curve. Not yet shown: every other setting, any other unit, any other firmware.
+**What has been tested.** Version 0.2.0 is early software. Tested on hardware, on one unit with firmware 1034: reading; writing and writing back a setting; persistence across a power cycle; restore; and, with a fan and a temperature sensor connected, writing a fan's mode, its curve and names, after which the fan followed the sensor through the written curve. Not yet shown: every other setting, any other unit, any other firmware. Lighting has not been tested on an LED strip.
 
 **No warranty.** ACM is provided "as is", without warranty of any kind, under the [MIT licence](./LICENSE). You use it at your own risk.
 

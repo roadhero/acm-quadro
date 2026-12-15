@@ -48,8 +48,19 @@ public enum DraftIssues {
   /// What `Rules.check` finds, in its order, then every value that does not
   /// fit its field, in the order of `FieldID.all`: the values
   /// `ConfigBlob.apply` would refuse to encode.
-  public static func check(_ content: DraftContent, status: StatusReport?) -> [DraftIssue] {
-    var issues = Rules.check(content.config, status: status).map { finding in
+  ///
+  /// `device` is what the device holds. A lighting record that `content`
+  /// has as the device has it is not changed by a write and never blocks
+  /// one, so a device that stores a zone the rules would refuse can still
+  /// be written. With `nil`, for a content that is judged with no device
+  /// to compare with, every lighting record counts as changed: the
+  /// stricter of the two, so that nothing is passed here that a write
+  /// would then refuse.
+  public static func check(
+    _ content: DraftContent, status: StatusReport?, device: DraftContent?
+  ) -> [DraftIssue] {
+    let context = RuleContext(status: status, device: device?.config)
+    var issues = Rules.check(content.config, context: context).map { finding in
       DraftIssue(
         kind: .rule(finding.code), severity: finding.severity, fan: finding.fan,
         zone: finding.zone, fields: fields(of: finding, in: content.config))
@@ -133,10 +144,34 @@ public enum DraftIssues {
       case "curve.temperatures": return implausibleCurveTemperatures(ofFan: finding.fan, in: config)
       default: return []
       }
-    // A lighting finding is about its zone as a whole.
-    case .ledRangeOutsideLimit, .lightLimitsNotRising, .lightNotEditable,
-      .ledRangeOutsideLimitHeld, .zoneCovered, .lightSourceMissing, .lightSourceNotConnected:
-      return []
+    case .ledRangeOutsideLimit, .ledRangeOutsideLimitHeld, .zoneCovered:
+      return onZone(.firstLED, .ledCount)
+    case .lightLimitsNotRising:
+      return limitsInUse(ofZone: finding.zone, in: config)
+    case .lightNotEditable(.effect):
+      return onZone(.effect)
+    case .lightNotEditable(.source), .lightSourceMissing, .lightSourceNotConnected:
+      return onZone(.source)
+    }
+
+    func onZone(_ lightFields: LightField...) -> [FieldID] {
+      guard let zone = finding.zone else { return [] }
+      return lightFields.map { .light(zone, $0) }
+    }
+  }
+
+  /// The limits a zone's effect has in use, as fields: one between each two
+  /// of its steps, parts or colours.
+  private static func limitsInUse(ofZone zone: Int?, in config: QuadroConfig) -> [FieldID] {
+    guard let zone, let records = config.lighting?.records, records.indices.contains(zone),
+      let view = EffectView(records[zone]), let counted = view.spec.counted,
+      let length = view.listLength
+    else { return [] }
+    let limits = view.spec.parameters.filter {
+      if case .limit = $0.parameter { true } else { false }
+    }
+    return limits.prefix(max(0, min(length, counted.range.upperBound) - 1)).map {
+      .light(zone, .parameter(slot: $0.slot))
     }
   }
 
@@ -193,7 +228,9 @@ public enum DraftIssues {
       return FieldID.channels.contains(leader) ? nil : leader
     case .source(.sensor(let sensor)):
       return FieldID.channels.contains(sensor) ? nil : sensor
-    case .mode, .source, .flag, .text, nil:
+    case .lightSource(.sensor(let sensor)):
+      return FieldID.channels.contains(sensor) ? nil : sensor
+    case .mode, .source, .flag, .text, .effect, .lightSource, nil:
       return nil
     }
   }

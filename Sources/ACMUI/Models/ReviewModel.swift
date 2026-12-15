@@ -67,7 +67,7 @@ public struct ReviewModel: Equatable, Sendable {
     kind: ReviewKind, device: DraftContent, target: DraftContent, changes: [FieldChange],
     newIssues: [DraftIssue], facts: DeviceFacts, live: StatusReport?, passes: Int,
     locale: Locale, timeZone: TimeZone, deviceHoldsBackup: Bool = false,
-    failedRestore: RestoreFinishCopy.Standing? = nil
+    failedRestore: RestoreFinishCopy.Standing? = nil, targetIssues: [DraftIssue]? = nil
   ) -> ReviewModel {
     // A report that is not being renewed is not "now": nothing is
     // predicted from it.
@@ -93,8 +93,8 @@ public struct ReviewModel: Equatable, Sendable {
     let again = written(again: facts.unsavedReports, device: device, target: target)
     return ReviewModel(
       title: title(
-        kind, changes: changes, facts: facts, again: again, failedRestore: failedRestore,
-        locale: locale, timeZone: timeZone),
+        kind, changes: changes, target: target, facts: facts, again: again,
+        failedRestore: failedRestore, locale: locale, timeZone: timeZone),
       paragraphs: [
         paragraph(
           kind, changes: changes, facts: facts, again: again, passes: passes,
@@ -109,8 +109,9 @@ public struct ReviewModel: Equatable, Sendable {
         || isRestore,
       confirmTitle: isRestore ? "Restore to Device" : "Write to Device",
       confirmDisabledReason: disabledReason(
-        kind, target: target, changes: changes, facts: facts, live: live, locale: locale,
-        deviceHoldsBackup: deviceHoldsBackup, finishesARestore: isRestore, passes: passes))
+        kind, device: device, target: target, changes: changes, facts: facts, live: live, locale: locale,
+        deviceHoldsBackup: deviceHoldsBackup, finishesARestore: isRestore, passes: passes,
+        targetIssues: targetIssues))
   }
 
   /// A backup's date as a title names it, in the system's format with
@@ -119,6 +120,8 @@ public struct ReviewModel: Equatable, Sendable {
     date.formatted(
       Date.FormatStyle(date: .abbreviated, time: .standard, locale: locale, timeZone: timeZone))
   }
+
+  static let restoreIsAbandoned = "The restore that was not finished is abandoned."
 
   /// "1 unwritten change", "3 unwritten changes".
   static func unwrittenChanges(_ count: Int) -> String {
@@ -170,8 +173,8 @@ public struct ReviewModel: Equatable, Sendable {
     "The device has the same settings as this backup. Nothing would change."
 
   private static func title(
-    _ kind: ReviewKind, changes: [FieldChange], facts: DeviceFacts, again: String,
-    failedRestore: RestoreFinishCopy.Standing?, locale: Locale, timeZone: TimeZone
+    _ kind: ReviewKind, changes: [FieldChange], target: DraftContent, facts: DeviceFacts,
+    again: String, failedRestore: RestoreFinishCopy.Standing?, locale: Locale, timeZone: TimeZone
   ) -> String {
     switch (kind, failedRestore) {
     case (.draft, .finishes(let backup, _)), (.resave, .finishes(let backup, _)):
@@ -189,7 +192,7 @@ public struct ReviewModel: Equatable, Sendable {
     if case .backupGone = failedRestore, case .resave = kind { kind = .draft }
     switch kind {
     case .draft:
-      let count = changes.countedChanges
+      let count = changes.countedChanges(in: target)
       let device =
         if let label = facts.label, !label.isEmpty { "“\(label)”" } else {
           "QUADRO \(facts.serial)"
@@ -319,7 +322,25 @@ public struct ReviewModel: Equatable, Sendable {
       sentences.append(
         facts.backupOnRecordDate == nil ? returnsBeforeTheFailedWrite : returnsBeforeTheUnsavedWrite)
       sentences.append(replacesAll)
-      sentences.append("Unwritten changes are kept.")
+      // What the model will do with the draft. A draft that is the backup
+      // of a failed restore holds no change the person made.
+      switch (facts.draftOnGoingBack, facts.changeCount > 0) {
+      case (.restoreAbandoned, true):
+        sentences += [restoreIsAbandoned, "Its settings are no longer shown as unwritten changes."]
+      case (.restoreAbandoned, false):
+        sentences.append(restoreIsAbandoned)
+      case (.editsDiscarded, true):
+        sentences.append("\(unwrittenChanges(facts.changeCount)) will be discarded.")
+      case (.editsDiscarded, false):
+        // Edits that are not shown as changes: nothing to say of changes.
+        break
+      case (.keptRestoreOnRecordAbandoned, true):
+        sentences += [restoreIsAbandoned, "Unwritten changes are kept."]
+      case (.keptRestoreOnRecordAbandoned, false):
+        sentences.append(restoreIsAbandoned)
+      case (.kept, _):
+        sentences.append("Unwritten changes are kept.")
+      }
     }
     // A draft sent in two passes takes a backup before each; a restore takes one.
     sentences.append(
@@ -332,9 +353,9 @@ public struct ReviewModel: Equatable, Sendable {
   }
 
   private static func disabledReason(
-    _ kind: ReviewKind, target: DraftContent, changes: [FieldChange], facts: DeviceFacts,
+    _ kind: ReviewKind, device: DraftContent, target: DraftContent, changes: [FieldChange], facts: DeviceFacts,
     live: StatusReport?, locale: Locale, deviceHoldsBackup: Bool, finishesARestore: Bool,
-    passes: Int
+    passes: Int, targetIssues: [DraftIssue]?
   ) -> String? {
     guard facts.isAttached else { return DeviceStateCopy.notConnected + " Connect it to continue." }
     switch facts.state {
@@ -350,10 +371,11 @@ public struct ReviewModel: Equatable, Sendable {
       // no rule. It may have no row: its backup can differ from the device
       // only where no field shows it.
       if finishesARestore { return passes > 0 ? nil : "There is nothing to write." }
-      // Only a draft is checked against the rules.
-      if let block = DraftIssues.check(target, status: live).first(where: {
-        $0.severity == .block
-      }) {
+      // Only a draft is checked against the rules: with the issues the
+      // draft already has of itself where they were given. No block
+      // depends on the status.
+      let issues = targetIssues ?? DraftIssues.check(target, status: live, device: device)
+      if let block = issues.first(where: { $0.severity == .block }) {
         return "Cannot write: " + IssueCopy.head(block, in: target, locale: locale, namesFan: true)
       }
       if changes.isEmpty && facts.unsavedReports.isEmpty { return "There is nothing to write." }

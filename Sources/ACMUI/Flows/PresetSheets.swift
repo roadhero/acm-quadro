@@ -133,7 +133,8 @@ public enum PresetCopy {
     case .noDevice: BackupActions.because(notApplied, "the device’s settings were not read")
     // A stored preset has a device's sixteen points, and none of the
     // others is raised by an edit of the whole config.
-    case .wrongShape, .wrongKind, .followsLeader, .name, .parse: notApplied + "."
+    case .wrongShape, .wrongKind, .followsLeader, .name, .parse, .notEditable, .carriedWhole:
+      notApplied + "."
     }
   }
 
@@ -148,6 +149,8 @@ struct PresetSheetModel: Equatable {
     /// The fan whose draft values are saved, 0-based.
     case save(fan: Int)
     case rename, delete
+    /// The same three for the lighting presets (`LightPresetActions`).
+    case saveLighting, renameLighting, deleteLighting
 
     /// The sheet of `route`; `nil` for a route that is no preset sheet.
     init?(_ route: SheetRoute) {
@@ -155,15 +158,18 @@ struct PresetSheetModel: Equatable {
       case .savePreset(_, let fan): self = .save(fan: fan)
       case .renamePreset: self = .rename
       case .deletePreset: self = .delete
+      case .saveLightPreset: self = .saveLighting
+      case .renameLightPreset: self = .renameLighting
+      case .deleteLightPreset: self = .deleteLighting
       case .review, .writing, .firstWriteNotice: return nil
       }
     }
 
     var action: PresetCopy.Action {
       switch self {
-      case .save: .save
-      case .rename: .rename
-      case .delete: .delete
+      case .save, .saveLighting: .save
+      case .rename, .renameLighting: .rename
+      case .delete, .deleteLighting: .delete
       }
     }
   }
@@ -192,10 +198,15 @@ struct PresetSheetModel: Equatable {
   var canConfirm: Bool
   /// Return presses Cancel: only where confirming removes something.
   var cancelIsDefault: Bool
+  /// The symbol beside the title.
+  var symbol = Symbols.fan
 
   /// Rename and Delete pick a preset; Save makes one.
   var showsPicker: Bool {
-    if case .save = kind { false } else { true }
+    switch kind {
+    case .save, .saveLighting: false
+    case .rename, .delete, .renameLighting, .deleteLighting: true
+    }
   }
 
   static func make(_ kind: Kind, entry: PresetEntry, presets: [FanPreset]) -> PresetSheetModel {
@@ -229,6 +240,9 @@ struct PresetSheetModel: Equatable {
         kind: kind, title: PresetCopy.deleteTitle, paragraph: PresetCopy.deleteText,
         choices: choices, picked: picked, showsName: false, name: "", line: entry.refusal,
         confirmTitle: "Delete", canConfirm: picked != nil, cancelIsDefault: true)
+    case .saveLighting, .renameLighting, .deleteLighting:
+      // Made from the lighting presets, by `LightPresetSheet.model`.
+      return LightPresetSheet.model(kind, entry: entry, saved: [], all: [])
     }
   }
 }
@@ -364,6 +378,9 @@ struct PresetSheetModel: Equatable {
         guard let preset = model.picked else { return }
         try library.delete(preset)
         done = PresetCopy.deleted(preset.name)
+      case .saveLighting, .renameLighting, .deleteLighting:
+        // The lighting presets' sheets confirm through `LightPresetActions`.
+        return
       }
       window.sheet = nil
       forgetEntry()
@@ -436,7 +453,8 @@ struct PresetSheets: View {
         if let device = root.model.device(serial: serial) {
           PresetSheetContent(kind: kind, device: device)
         }
-      case .renamePreset, .deletePreset, .review, .writing, .firstWriteNotice:
+      case .renamePreset, .deletePreset, .review, .writing, .firstWriteNotice, .saveLightPreset,
+        .renameLightPreset, .deleteLightPreset:
         PresetSheetContent(kind: kind, device: nil)
       }
     }
@@ -517,7 +535,7 @@ struct PresetSheetBody: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       HStack(alignment: .top, spacing: 12) {
-        Image(symbol: Symbols.fan)
+        Image(symbol: model.symbol)
           .font(.system(size: 18))
           .foregroundStyle(.secondary)
           .frame(width: 24, height: 24)

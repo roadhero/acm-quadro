@@ -75,7 +75,9 @@ struct ExchangeLogModel: Equatable {
 /// One line of the page's footer: something the app keeps on disk that it
 /// cannot read or write, with what Finder is to show.
 struct StoreProblem: Equatable, Identifiable {
-  enum Kind: Equatable { case backups, backupFolder, presets, labels, pendingSaves }
+  enum Kind: Equatable {
+    case backups, backupFolder, presets, lightPresets, stripLengths, labels, pendingSaves
+  }
 
   var id: Kind
   var text: String
@@ -92,6 +94,7 @@ struct StoreProblem: Equatable, Identifiable {
   /// `pendingSaveError` why the record of unconfirmed saves cannot be used.
   static func make(
     damagedBackups: [URL], backupsError: String?, damagedPresets: [URL],
+    damagedLightPresets: [URL] = [], stripLengthsError: StoreError? = nil,
     labelsError: StoreError?, pendingSaveError: String?, directories: AppDirectories
   ) -> [StoreProblem] {
     var problems: [StoreProblem] = []
@@ -111,6 +114,20 @@ struct StoreProblem: Equatable, Identifiable {
       problems.append(
         StoreProblem(
           id: .presets, text: notListed(damagedPresets.count, "fan preset"), url: first))
+    }
+    if let first = damagedLightPresets.first {
+      problems.append(
+        StoreProblem(
+          id: .lightPresets, text: notListed(damagedLightPresets.count, "lighting preset"),
+          url: first))
+    }
+    if stripLengthsError != nil {
+      problems.append(
+        StoreProblem(
+          id: .stripLengths,
+          text: "The file of strip lengths cannot be read, so every strip counts as"
+            + " \(Lighting.ledLimit) LEDs long.",
+          url: directories.stripLengthsFile))
     }
     if labelsError != nil {
       problems.append(
@@ -451,7 +468,10 @@ struct DevicePage: View {
   @ViewBuilder private var footer: some View {
     let problems = StoreProblem.make(
       damagedBackups: root.model.backups.damaged, backupsError: root.model.backups.lastError,
-      damagedPresets: root.model.presets.damaged, labelsError: root.model.labels.loadError,
+      damagedPresets: root.model.presets.damaged,
+      damagedLightPresets: root.model.lightPresets.damaged,
+      stripLengthsError: root.model.stripLengths.loadError,
+      labelsError: root.model.labels.loadError,
       pendingSaveError: device.pendingSaveError, directories: root.environment.directories)
     if !problems.isEmpty {
       VStack(alignment: .leading, spacing: 2) {

@@ -67,9 +67,12 @@ public enum Prediction {
 
   /// What `fan` would get after `draft` is written, at the readings of
   /// `live`. `device` is what the device holds: its sensor offsets are in
-  /// the temperatures `live` reports.
+  /// the temperatures `live` reports. `issues` are the issues of `draft`
+  /// where they are already known, as a device's draft knows its own; the
+  /// rules are asked only without them.
   public static func output(
-    fan: Int, in draft: DraftContent, device: DraftContent, live: StatusReport?
+    fan: Int, in draft: DraftContent, device: DraftContent, live: StatusReport?,
+    issues: [DraftIssue]? = nil
   ) -> Output {
     let fans = draft.config.fans
     guard fans.indices.contains(fan) else { return .notPredicted }
@@ -82,7 +85,9 @@ public enum Prediction {
     }
     let controller = fans[driver].controller
     let setup = fans[fan].setup
-    var isBlocked: Bool { hasBlock(fan: fan, driver: driver, in: draft, live: live) }
+    var isBlocked: Bool {
+      hasBlock(fan: fan, driver: driver, in: draft, device: device, live: live, issues: issues)
+    }
 
     switch controller.mode.normalized {
     case .targetTemperature, .unknown:
@@ -207,9 +212,12 @@ public enum Prediction {
 
   /// Whether `fan`, or the fan whose controller drives it, has a block.
   private static func hasBlock(
-    fan: Int, driver: Int, in draft: DraftContent, live: StatusReport?
+    fan: Int, driver: Int, in draft: DraftContent, device: DraftContent, live: StatusReport?,
+    issues: [DraftIssue]?
   ) -> Bool {
-    DraftIssues.check(draft, status: live).contains { issue in
+    // No block depends on the status, so the draft's own issues, judged
+    // with its last report, give the same blocks.
+    (issues ?? DraftIssues.check(draft, status: live, device: device)).contains { issue in
       issue.severity == .block && (issue.fan == fan || issue.fan == driver)
     }
   }

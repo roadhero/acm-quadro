@@ -26,7 +26,7 @@ struct ComponentGallery: View {
 
   /// Pages 3 and 4 are the Increase Contrast frames.
   nonisolated static func settings(forPage page: Int) -> DisplayAccommodations {
-    DisplayAccommodations(increaseContrast: page >= 3)
+    DisplayAccommodations(increaseContrast: (3...4).contains(page))
   }
 
   var body: some View {

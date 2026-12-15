@@ -159,10 +159,45 @@ extension ConfigBlob {
       strip: StripSettings(
         brightness: Int(bytes[LightLayout.stripBrightness]),
         isOff: bytes.be16(LightLayout.stripFlags) & LightLayout.stripOff != 0),
-      records: (0..<Lighting.recordCount).map { decodeRecord(at: LightLayout.record($0)) })
+      records: (0..<Lighting.recordCount).map {
+        LEDRecord(decoding: bytes, at: LightLayout.record($0))
+      })
+  }
+}
+
+extension Lighting {
+  /// How many bytes the lighting takes in a config report: the strip's
+  /// three and the eight records.
+  public static let byteCount = 3 + recordCount * LEDRecord.byteCount
+
+  /// The lighting those bytes hold, as they lie in a config report: the
+  /// strip's brightness, its flags, the records. `nil` unless there are
+  /// `byteCount` of them. No value is refused, clamped or repaired.
+  public init?(bytes: [UInt8]) {
+    guard bytes.count == Self.byteCount else { return nil }
+    self.init(
+      strip: StripSettings(
+        brightness: Int(bytes[0]), isOff: bytes.be16(1) & LightLayout.stripOff != 0),
+      records: (0..<Self.recordCount).map {
+        LEDRecord(decoding: bytes, at: 3 + LEDRecord.byteCount * $0)
+      })
   }
 
-  private func decodeRecord(at base: Int) -> LEDRecord {
+  /// The lighting as it lies in a config report. Of the strip's flags only
+  /// the switch is in the model, so the other bits are 0 here; a value
+  /// wider than its field is cut as `LEDRecord.bytes` cuts it.
+  public var bytes: [UInt8] {
+    var bytes = [UInt8(truncatingIfNeeded: strip.brightness)]
+    let flags = strip.isOff ? LightLayout.stripOff : 0
+    bytes += [UInt8(flags >> 8), UInt8(flags & 0xFF)]
+    for record in records { bytes += record.bytes }
+    return bytes
+  }
+}
+
+extension LEDRecord {
+  /// The record whose 70 bytes begin at `base` of `bytes`.
+  fileprivate init(decoding bytes: [UInt8], at base: Int) {
     typealias Field = LightLayout.Record
     func byte(_ offset: Int) -> Int { Int(bytes[base + offset]) }
     func curve(_ offset: Int) -> SourceCurve {
@@ -173,7 +208,7 @@ extension ConfigBlob {
         outputLow: byte(offset + End.outputLow),
         outputHigh: byte(offset + End.outputHigh))
     }
-    return LEDRecord(
+    self.init(
       output: byte(Field.output),
       firstLED: byte(Field.firstLED),
       ledCount: byte(Field.ledCount),
@@ -196,7 +231,9 @@ extension ConfigBlob {
           value: byte(colour + Part.value))
       })
   }
+}
 
+extension ConfigBlob {
   /// The counts `apply` needs before it reads a value: eight records, each
   /// with twelve parameters and six colours.
   static func checkCounts(_ lighting: Lighting) throws(ApplyError) {

@@ -236,11 +236,15 @@ public enum Arguments {
           fails, nothing more is sent: the device stored nothing new, and
           ladder restore --from that original/ writes it back.
       A ladder step runs only after the step before it passed for this
-      device (read, identical, chart, persist, react), strip and
-      strip-unsaved only after identical passed, and react not after
-      a react that could not put the device back, until a ladder restore
-      passed; --force overrides both. react never runs while fan 1 is
-      already on a power preset: restore the device first.
+      device (read, identical, chart, persist, react), and strip and
+      strip-unsaved only after identical passed. react does not run
+      after a react that could not put the device back. identical,
+      chart, react, strip and strip-unsaved do not run after a
+      strip-unsaved that ended without setting back what the device
+      held (NOT PUT BACK, PUT BACK FAILED). Both hold until a ladder
+      restore has passed. --force overrides all three. react never runs
+      while fan 1 is already on a power preset: restore the device
+      first.
 
     Every get, set and output report is kept in the run folder with its
     bytes. A run folder that cannot be written (a full disk) stops any command

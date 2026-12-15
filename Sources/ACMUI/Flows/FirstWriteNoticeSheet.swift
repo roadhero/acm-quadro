@@ -16,11 +16,22 @@ struct FirstWriteNoticeSheet: View {
     facts.listedDevices > 1 ? FailureCopy.name(of: facts) : nil
   }
 
+  /// Whether the notice stands for a write that changes the lighting: the
+  /// write of the review it is in front of, on the device as last read.
+  /// The line on the lighting is shown then, and only then.
+  @MainActor static func standsForLighting(_ sheet: SheetRoute?, in root: AppRoot) -> Bool {
+    guard case .firstWriteNotice(let serial, let kind) = sheet,
+      let device = root.model.device(serial: serial)
+    else { return false }
+    return root.flows.changesLighting(kind, on: device)
+  }
+
   var body: some View {
     FirstWriteNoticeBody(
       device: root.model.device(serial: serial).flatMap {
         Self.deviceLine(DeviceFacts($0, in: root))
       },
+      standsForLighting: Self.standsForLighting(root.window.sheet, in: root),
       cancel: { root.flows.cancelFirstWriteNotice() },
       confirm: { Task { await root.flows.acceptFirstWriteNotice() } })
   }
@@ -30,6 +41,9 @@ struct FirstWriteNoticeSheet: View {
 struct FirstWriteNoticeBody: View {
   /// The line above the title that says which device; `nil` for none.
   var device: String?
+  /// The write changes the lighting: `FirstWriteNoticeCopy.lightingFirst`
+  /// is read first, before the paragraphs.
+  var standsForLighting = false
   /// Where the notice counts itself in while it is on screen: the
   /// application's filter, unless another is given.
   var heldReturns: HeldReturnFilter?
@@ -39,6 +53,13 @@ struct FirstWriteNoticeBody: View {
   static let cancelKey = ReviewKeys.cancel(cancelIsDefault: true)
   static let confirmKey = ReviewKeys.confirm(cancelIsDefault: true)
   @FocusState private var cancelHasFocus: Bool
+
+  /// What is read under the title: the paragraphs, after the line on the
+  /// lighting when the notice stands for a write that changes it.
+  nonisolated static func paragraphs(_ standsForLighting: Bool) -> [String] {
+    (standsForLighting ? [FirstWriteNoticeCopy.lightingFirst] : [])
+      + FirstWriteNoticeCopy.paragraphs
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -57,7 +78,7 @@ struct FirstWriteNoticeBody: View {
           Text(FirstWriteNoticeCopy.title)
             .font(Typography.title)
             .accessibilityAddTraits(.isHeader)
-          ForEach(Array(FirstWriteNoticeCopy.paragraphs.enumerated()), id: \.offset) {
+          ForEach(Array(Self.paragraphs(standsForLighting).enumerated()), id: \.offset) {
             _, paragraph in
             Text(paragraph)
               .font(Typography.secondary)

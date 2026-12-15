@@ -117,6 +117,18 @@ public enum EffectLabels {
     }
   }
 
+  /// The length of a list where it has a row of its own beside the list's,
+  /// which carries the plain word: "Number of colours". `nil` for every
+  /// other setting.
+  public static func countLabel(_ parameter: EffectParameter) -> String? {
+    switch parameter {
+    case .colourCount: "Number of colours"
+    case .stepCount: "Number of steps"
+    case .partCount: "Number of parts"
+    default: nil
+    }
+  }
+
   /// The label of a setting of `kind`; `nil` for a slot the effect needs
   /// at one value, which has no control.
   public static func label(_ parameter: EffectParameter, of kind: EffectKind) -> String? {

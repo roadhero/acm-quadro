@@ -84,7 +84,7 @@ public struct InfoReply: Equatable, Sendable {
   public static let tag: UInt8 = 0x64
 
   /// Both halves zero-padded to five digits, as printed on the device and as
-  /// `StatusReport.serial` gives it: `09090-10101`.
+  /// `StatusReport.serial` gives it: `01234-56789`.
   public var serial: String
   /// Bytes 5–6. What they mean is not known.
   public var unknownWord: UInt16

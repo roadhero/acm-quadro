@@ -97,18 +97,44 @@ public enum FailureCopy {
     "This is the backup taken before the write that failed. After deleting it, Restore Backup…"
     + " works only until the app quits."
 
+  /// What deleting the backup of a restore that was not finished costs.
+  public enum RestoreBackupLoss: Equatable, Sendable {
+    /// The app holds the backup and can still finish the restore with it,
+    /// in this run.
+    case untilTheAppQuits
+    /// The backup is on record only, or this run sends nothing: without
+    /// the stored backup the restore is not finished.
+    case forGood
+  }
+
+  /// Said in the question about deleting a backup that a restore, not
+  /// finished, is still to be finished with.
+  static func deletesBackupOfRestore(_ loss: RestoreBackupLoss) -> String {
+    let which = "This is the backup of the restore that was not finished. After deleting it, the"
+    switch loss {
+    case .untilTheAppQuits: return which + " restore can be finished only until the app quits."
+    case .forGood: return which + " restore cannot be finished."
+    }
+  }
+
+  /// `deletesBackupOfRestore` is what deleting the backup costs a restore
+  /// that was not finished; `nil` without such a restore.
   public static func alert(
     for route: AlertRoute, failure: WriteFailure?, plan: WritePlan?, facts: DeviceFacts,
     restoresAutomaticBackup: Bool = false, deviceEqualsBackupNow: Bool? = nil,
     reread: Reread? = nil, restoreStillToWrite: Set<WriteStage>? = nil,
-    leadsToTheDraftsReview: Bool = false, locale: Locale, timeZone: TimeZone
+    leadsToTheDraftsReview: Bool = false, deletesBackupOfRestore: RestoreBackupLoss? = nil,
+    sent: DraftContent? = nil, locale: Locale, timeZone: TimeZone
   ) -> AlertText {
     var alert = text(
-      for: route, failure: failure, plan: plan, facts: facts,
+      for: route, failure: failure, plan: plan, facts: facts, sent: sent,
       restoresAutomaticBackup: restoresAutomaticBackup,
       deviceEqualsBackupNow: deviceEqualsBackupNow, reread: reread,
       restoreStillToWrite: restoreStillToWrite, leadsToTheDraftsReview: leadsToTheDraftsReview,
       locale: locale, timeZone: timeZone)
+    if case .deleteBackup = route, let loss = deletesBackupOfRestore {
+      alert.paragraphs.append(Self.deletesBackupOfRestore(loss))
+    }
     if facts.listedDevices > 1, isAboutOneDevice(route) {
       alert.title = "\(name(of: facts)): \(alert.title)"
     }
@@ -131,9 +157,9 @@ public enum FailureCopy {
   }
 
   /// The device as an alert names it among others: its label as the app
-  /// quotes one, or without a label its serial, "QUADRO 09090-10101".
+  /// quotes one, or without a label its serial, "QUADRO 01234-56789".
   /// A label another listed device carries too is followed by the serial,
-  /// "“Loop” (QUADRO 09090-10101)": the label alone would name two devices.
+  /// "“Loop” (QUADRO 01234-56789)": the label alone would name two devices.
   static func name(of facts: DeviceFacts) -> String {
     guard let label = facts.label, !label.isEmpty else { return "QUADRO \(facts.serial)" }
     return facts.labelIsUnique ? "“\(label)”" : "“\(label)” (QUADRO \(facts.serial))"
@@ -141,12 +167,12 @@ public enum FailureCopy {
 
   private static func text(
     for route: AlertRoute, failure: WriteFailure?, plan: WritePlan?, facts: DeviceFacts,
-    restoresAutomaticBackup: Bool, deviceEqualsBackupNow: Bool?, reread: Reread?,
-    restoreStillToWrite: Set<WriteStage>?, leadsToTheDraftsReview: Bool, locale: Locale,
-    timeZone: TimeZone
+    sent: DraftContent?, restoresAutomaticBackup: Bool, deviceEqualsBackupNow: Bool?,
+    reread: Reread?, restoreStillToWrite: Set<WriteStage>?, leadsToTheDraftsReview: Bool,
+    locale: Locale, timeZone: TimeZone
   ) -> AlertText {
     let context = Context(
-      failure: failure, plan: plan, facts: facts,
+      failure: failure, plan: plan, facts: facts, sent: sent,
       restoresAutomaticBackup: restoresAutomaticBackup,
       deviceEqualsBackupNow: deviceEqualsBackupNow, reread: reread,
       restoreStillToWrite: restoreStillToWrite, leadsToTheDraftsReview: leadsToTheDraftsReview,
@@ -173,7 +199,10 @@ public enum FailureCopy {
       return AlertText(
         title: "Nothing was sent to the device",
         paragraphs: [context.didNotStart(reason)]
-          + (context.hasDraftAfterNothingSent ? ["Your changes are kept."] : []),
+          // Not where the settings are another QUADRO's: they are not
+          // the person's changes.
+          + (context.hasDraftAfterNothingSent && reason != Self.anotherUnitNotAnswered
+            ? ["Your changes are kept."] : []),
         buttons: [ok], defaultButton: 0)
     case .crossUnit(let confirmation):
       return context.crossUnit(confirmation)
@@ -421,6 +450,35 @@ public enum FailureCopy {
     }
   }
 
+  /// Whether `claim` about the settings is followed by the sentence on the
+  /// lights (`LightingCopy.lightsMayShowTheOld`) when the write changed the
+  /// lighting: the settings were sent, their save is not confirmed, and the
+  /// device is not said to have the settings from before. It is also said
+  /// where the device runs what it had before this write and may have
+  /// something else stored: that is what storing again ("Write Again…")
+  /// leaves when its save fails too. Never of the names.
+  static func addsTheLights(to claim: DeviceClaim, isNames: Bool) -> Bool {
+    guard !isNames else { return false }
+    switch claim {
+    case .holdsNeitherUnsaved, .holdsOtherUnsaved, .mayLoseWhatWasWritten, .mayHoldNewUnsaved,
+      .mayReturnToOld, .runsBackupStoredUnknown:
+      return true
+    case .runsBackupAndHasItStored, .runsBackupSaveNeverSent, .notRead,
+      .callDidNotReturn, .holdsUnsavedNames, .runsWhatItSaved, .ranBackupWhenLastRead,
+      .earlierSettingsSaved, .nothing:
+      return false
+    }
+  }
+
+  /// The same of a device that was read again: it has the settings that
+  /// were sent, and their save is not confirmed.
+  static func addsTheLights(to group: RereadGroup) -> Bool {
+    group.claim == .heldSaveOpen && group.reports.contains(settingsReport)
+  }
+
+  /// The settings among the reports of a `RereadGroup`.
+  static let settingsReport = "settings"
+
   // MARK: After a reconnection
 
   /// What the alert after a reconnection says of one report the failed
@@ -546,7 +604,7 @@ public enum FailureCopy {
     equalsBackupNow: Bool?
   ) -> [RereadGroup] {
     let sent: [(name: String, claim: RereadClaim)] = [
-      (WriteStage.config, "settings", reread.settings), (.names, "names", reread.names),
+      (WriteStage.config, settingsReport, reread.settings), (.names, "names", reread.names),
     ].compactMap { stage, name, isHeld in
       isHeld.map {
         (
@@ -565,11 +623,16 @@ public enum FailureCopy {
   }
 
   /// The sentences of `groups`, as the alert after a reconnection has them.
-  static func sentences(of groups: [RereadGroup], isRestore: Bool) -> [String] {
+  /// `changedLighting`: the write changed the lighting, and the group that
+  /// has its settings with their save open adds the sentence on the lights.
+  static func sentences(
+    of groups: [RereadGroup], isRestore: Bool, changedLighting: Bool = false
+  ) -> [String] {
     groups.map {
       sentence(
         of: $0.claim, reports: $0.reports, isAllThatWasSent: groups.count == 1,
         isRestore: isRestore)
+        + (changedLighting && addsTheLights(to: $0) ? " " + LightingCopy.lightsMayShowTheOld : "")
     }
   }
 
@@ -583,7 +646,12 @@ public enum FailureCopy {
   /// read, nothing is said in the present tense: the claims of a
   /// disconnection, which say what it held when it was last read and what
   /// it may hold, are the only ones kept.
-  public static func rowSentence(of standing: SaveStanding, isRead: Bool) -> String? {
+  ///
+  /// `changedLighting`: the write on record changed the lighting
+  /// (`DeviceFacts.unconfirmedWriteChangedLighting`).
+  public static func rowSentence(
+    of standing: SaveStanding, isRead: Bool, changedLighting: Bool = false
+  ) -> String? {
     switch standing {
     case .unknown:
       return nil
@@ -595,12 +663,17 @@ public enum FailureCopy {
           restoresAutomaticBackup: restoresBackup)
       }
       guard let own = said(claim, isNames: report == .names) else { return nil }
-      return [said(earlier, isNames: false), own].compactMap(\.self).map(namingTheDevice)
+      let lights =
+        changedLighting && addsTheLights(to: claim, isNames: report == .names)
+        ? LightingCopy.lightsMayShowTheOld : nil
+      return
+        ([said(earlier, isNames: false), own].compactMap(\.self).map(namingTheDevice)
+        + [lights].compactMap(\.self))
         .joined(separator: " ")
     case .reread(let groups, let isRestore):
       guard isRead, !groups.isEmpty else { return nil }
-      return sentences(of: groups, isRestore: isRestore).map(namingTheDevice)
-        .joined(separator: " ")
+      return sentences(of: groups, isRestore: isRestore, changedLighting: changedLighting)
+        .map(namingTheDevice).joined(separator: " ")
     }
   }
 
@@ -646,6 +719,13 @@ public enum FailureCopy {
   /// `didNotStart`.
   static let cancelled = "cancelled"
 
+  /// The reason of a write the model refused because it would send another
+  /// QUADRO's settings unasked. Read by the alert, which then does not
+  /// call those settings the person's changes.
+  static let anotherUnitNotAnswered =
+    "the settings are from a backup of a different QUADRO, and the question about that "
+    + "was not answered"
+
   private static func route(for reason: NothingSentReason) -> AlertRoute {
     switch reason {
     case .backupFailed(let text): .backupFailed(text)
@@ -662,6 +742,7 @@ public enum FailureCopy {
     case .nothingToWrite: "there is nothing to write"
     case .staleConfirmation:
       "your changes or the device’s settings changed after the review opened"
+    case .anotherUnitNotAnswered: anotherUnitNotAnswered
     case .readOnly: "the app was started read-only"
     case .deviceChanged: "the device’s settings changed since the app last read them"
     }
@@ -673,6 +754,10 @@ private struct Context {
   var failure: WriteFailure?
   var plan: WritePlan?
   var facts: DeviceFacts
+  /// What the device was to have: a number whose meaning is its effect's
+  /// is worded as that effect has it. Without it every field has its own
+  /// format.
+  var sent: DraftContent?
   var restoresAutomaticBackup: Bool
   var deviceEqualsBackupNow: Bool?
   var reread: FailureCopy.Reread?
@@ -685,7 +770,7 @@ private struct Context {
   var locale: Locale
   var timeZone: TimeZone
 
-  private var wording: Wording { Wording(locale: locale) }
+  private var wording: Wording { Wording(locale: locale, content: sent) }
   private var isRestore: Bool { plan?.isRestore ?? false }
 
   /// "write" or "restore": what the alert is about.
@@ -741,14 +826,24 @@ private struct Context {
   /// What the alert says of the report that failed, as the device was read
   /// after the failure: the sentence of the failure's claim
   /// (`FailureCopy.claim`), or nothing.
+  ///
+  /// After a write that changed the lighting, a claim that the settings
+  /// were sent and are not saved is followed by the sentence on the lights.
   private func holding(_ failure: WriteFailure) -> String? {
-    FailureCopy.sentence(
-      of: FailureCopy.claim(for: failure, unsaved: facts.unsavedReports),
-      isNames: failure.report == .names, isRestore: isRestore && !restoresAutomaticBackup,
-      restoresAutomaticBackup: restoresAutomaticBackup,
-      // The reason of a call that did not return ends with the advice, and
-      // these alerts quote the reason.
-      givesAdvice: !(failure.callDidNotReturn && FailureCopy.quotesItsReason(failure.kind)))
+    let claim = FailureCopy.claim(for: failure, unsaved: facts.unsavedReports)
+    let isNames = failure.report == .names
+    guard
+      let said = FailureCopy.sentence(
+        of: claim, isNames: isNames, isRestore: isRestore && !restoresAutomaticBackup,
+        restoresAutomaticBackup: restoresAutomaticBackup,
+        // The reason of a call that did not return ends with the advice, and
+        // these alerts quote the reason.
+        givesAdvice: !(failure.callDidNotReturn && FailureCopy.quotesItsReason(failure.kind)))
+    else { return nil }
+    guard facts.unconfirmedWriteChangedLighting,
+      FailureCopy.addsTheLights(to: claim, isNames: isNames)
+    else { return said }
+    return said + " " + LightingCopy.lightsMayShowTheOld
   }
 
   /// What it says of the settings when it is the names pass that failed.
@@ -1140,7 +1235,8 @@ private struct Context {
     // One sentence for each claim, about the reports that share it, in the
     // order the reports were sent.
     let claims = groups.map(\.claim)
-    let reports = FailureCopy.sentences(of: groups, isRestore: isRestore)
+    let reports = FailureCopy.sentences(
+      of: groups, isRestore: isRestore, changedLighting: facts.unconfirmedWriteChangedLighting)
       .joined(separator: " ")
 
     let isAllHeld = claims.allSatisfy { $0 == .heldAndSaved || $0 == .heldSaveOpen }
@@ -1220,7 +1316,7 @@ private struct Context {
   private func subject(_ field: FieldID) -> String {
     switch field {
     case .fan(let fan, _): "\(FieldLabels.fan(fan))’s \(FieldLabels.inSentence(field))"
-    case .sensorOffset, .sensorName: FieldLabels.label(field)
+    case .sensorOffset, .sensorName, .strip, .light: FieldLabels.label(field, in: sent)
     }
   }
 
@@ -1231,6 +1327,8 @@ private struct Context {
     case .mode(let mode): FieldLabels.mode(mode)
     case .source(let source): FieldLabels.source(source)
     case .text(let name): "“\(name)”"
+    case .effect(let kind): FieldLabels.effect(kind)
+    case .lightSource(let source): FieldLabels.lightSource(source)
     }
   }
 

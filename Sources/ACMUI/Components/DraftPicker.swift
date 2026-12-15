@@ -149,7 +149,7 @@ struct DraftPicker: View {
 /// Gives its one view the width it asks for, up to `width` and to what is
 /// offered: a pop-up button as wide as its entry, which a long entry does
 /// not push past the limit.
-private struct HuggingUpTo: Layout {
+struct HuggingUpTo: Layout {
   let width: CGFloat
 
   func sizeThatFits(

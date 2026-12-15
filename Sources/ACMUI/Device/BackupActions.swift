@@ -132,7 +132,7 @@ struct BackupAvailability: Equatable {
   ///
   /// A unit has one backup to the second, so two of one second are of two
   /// units. Where `stored` holds another backup of this one's second, the
-  /// name says whose it is: "Backup of 09090-10101 from 23 Nov 2026 at
+  /// name says whose it is: "Backup of 01234-56789 from 23 Nov 2026 at
   /// 14:32:07".
   public nonisolated static func title(
     of backup: Backup, among stored: [Backup] = [], locale: Locale, timeZone: TimeZone

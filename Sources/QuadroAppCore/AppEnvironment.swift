@@ -8,7 +8,13 @@ public struct AppDirectories: Sendable, Equatable {
   /// The directory of a `FileBackupStore`: `<serial>/<stamp>/` below it.
   public var backups: URL { root.appendingPathComponent("Backups", isDirectory: true) }
   public var presets: URL { root.appendingPathComponent("Presets", isDirectory: true) }
+  /// The lighting presets, apart from the fan presets: each library takes
+  /// every `.json` in its directory for one of its own.
+  public var lightPresets: URL { root.appendingPathComponent("LightPresets", isDirectory: true) }
   public var labelsFile: URL { root.appendingPathComponent("labels.json", isDirectory: false) }
+  public var stripLengthsFile: URL {
+    root.appendingPathComponent("strip-lengths.json", isDirectory: false)
+  }
   public var pendingFile: URL { root.appendingPathComponent("pending.json", isDirectory: false) }
   /// Where the exchanges with real devices are kept: a folder for each
   /// launch, and in it one for each device.
@@ -187,17 +193,21 @@ public struct AppEnvironment: Sendable {
   /// with the backup it took before, and sends no report it could not put
   /// on record. `backupBefore` can name another backup as the state before
   /// the write: asked at each set, and when it gives one, that one goes on
-  /// record instead of the session's own.
+  /// record instead of the session's own. `changesLighting` is asked at
+  /// each set as well: whether the write that set belongs to changes the
+  /// lighting, which goes on record with the reports.
   public func makeSession(
     transport: any QuadroTransport, resuming: Set<WriteStage>,
     recordingUnsavedFor serial: String? = nil,
-    backupBefore: (@Sendable () -> Backup?)? = nil
+    backupBefore: (@Sendable () -> Backup?)? = nil,
+    changesLighting: (@Sendable () -> Bool)? = nil
   ) -> QuadroSession {
     var record: (@Sendable (Set<WriteStage>, Backup) throws -> Void)?
     if let serial {
       record = { [pendingSaves] reports, backup in
         try pendingSaves.record(
-          reports, before: BackupReference(backupBefore?() ?? backup), for: serial)
+          reports, before: BackupReference(backupBefore?() ?? backup),
+          changesLighting: changesLighting?() ?? false, for: serial)
       }
     }
     return QuadroSession(

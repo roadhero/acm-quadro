@@ -50,20 +50,26 @@ public enum FieldCommit {
     }
     let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard text != shown, typed != shown else { return .unchanged }
-    if let format = field.format {
+    let content = draft.content
+    if let format = content.map({ $0.format(of: field) }) ?? field.format {
       do {
-        _ = try format.parse(typed, locale: locale)
+        let raw = try format.parse(typed, locale: locale)
+        // An LED past the strip's last, or a zone of none or of more than
+        // the strip can have, is not entered: the field says what it takes.
+        if let strip = stripRange(of: field), !strip.contains(raw) {
+          return .refused(refusal(of: typed, for: field, locale: locale, in: content))
+        }
       } catch {
         switch error {
         case .empty: return .restored
         case .notANumber:
           return .refused("“\(quoted(typed))” is not a number. The value was not changed.")
         case .belowField, .aboveField:
-          return .refused(refusal(of: typed, for: field, locale: locale))
+          return .refused(refusal(of: typed, for: field, locale: locale, in: content))
         }
       }
       guard decimals(of: typed, locale: locale) <= format.fractionDigits else {
-        return .refused(precisionRefusal(for: field, locale: locale))
+        return .refused(precisionRefusal(for: field, locale: locale, in: content))
       }
     }
 
@@ -77,7 +83,8 @@ public enum FieldCommit {
       case .name(let nameError):
         return NameInput.refusal(for: nameError, name: typed).map(Outcome.nameRefused) ?? .restored
       // Checked above, or not raised for a field that has text.
-      case .parse, .noDevice, .wrongKind, .followsLeader, .wrongShape:
+      case .parse, .noDevice, .wrongKind, .followsLeader, .wrongShape, .notEditable,
+        .carriedWhole:
         return .restored
       }
     }
@@ -113,13 +120,19 @@ public enum FieldCommit {
   @MainActor public static func step(
     _ field: FieldID, in draft: Draft, by step: Int, up: Bool
   ) -> Outcome {
-    guard case .number(let raw) = draft.value(of: field), let format = field.format else {
+    guard case .number(let raw) = draft.value(of: field),
+      let format = draft.content.map({ $0.format(of: field) }) ?? field.format
+    else {
       return .restored
     }
     var next = stepped(from: raw, by: step, up: up, format: format)
     // Back on the text the device's value shows: that value, not a rounded
-    // one beside it, so stepping away and back is no change.
-    if case .number(let held) = draft.device?.value(of: field), format.displaysSame(next, held) {
+    // one beside it, so stepping away and back is no change. Only where
+    // the device's number is of the same kind: in a place whose meaning is
+    // the effect's, another effect's number is not this one's.
+    if case .number(let held) = draft.device?.value(of: field),
+      draft.device?.format(of: field) == format, format.displaysSame(next, held)
+    {
       next = held
     }
     guard next != raw else { return .unchanged }
@@ -134,14 +147,39 @@ public enum FieldCommit {
   /// The raw value one step from `raw`.
   ///
   /// The step starts from the value as it is shown: 19.89 % is shown as
-  /// "20", and a step up gives 21 %. The result is held inside the field's
-  /// raw range and nowhere else: 120 % is a value the draft blocks, not one
-  /// that is clamped. A step that would show the same text, at the end of
+  /// "20", and a step up gives 21 %. The result is held inside what the
+  /// field takes when typed and nowhere else: 120 % is a value the draft
+  /// blocks, not one that is clamped. A step that would show the same text, at the end of
   /// the range, leaves the stored value alone.
+  ///
+  /// A field shown on another scale than the stored one, a byte as a
+  /// percentage or a hue in degrees, has several stored values for one
+  /// shown number. Its step is counted in what is shown: it goes to the
+  /// stored value of the next number, from any of them.
   public static func stepped(from raw: Int, by step: Int, up: Bool, format: FieldFormat) -> Int {
+    if format.scale != .decimal { return steppedAsShown(from: raw, by: step, up: up, format: format) }
     let shown = shownValue(of: raw, format: format)
     let moved = up ? shown + step : shown - step
-    let next = min(max(moved, format.rawRange.lowerBound), format.rawRange.upperBound)
+    // Held inside the values the field takes when typed, as a point moved
+    // on the chart is: no step reaches a value the field's own message
+    // calls out of range.
+    let limits = shownRange(of: format)
+    let next = min(max(moved, limits.lowerBound), limits.upperBound)
+    // A value stored beyond them, which a device may have, is left as it
+    // is by a step further out.
+    if up ? next < raw : next > raw { return raw }
+    return format.displaysSame(next, raw) ? raw : next
+  }
+
+  private static func steppedAsShown(
+    from raw: Int, by step: Int, up: Bool, format: FieldFormat
+  ) -> Int {
+    // What is shown is a whole number without a separator in any locale.
+    let plain = Locale(identifier: "en_US_POSIX")
+    guard let shown = Int(format.string(raw, locale: plain)),
+      let next = try? format.parse(String(up ? shown + step : shown - step), locale: plain),
+      format.rawRange.contains(next)
+    else { return raw }
     return format.displaysSame(next, raw) ? raw : next
   }
 
@@ -153,6 +191,8 @@ public enum FieldCommit {
     switch field {
     case .sensorOffset: 5
     case .sensorName: nil
+    // One stored unit for every lighting number.
+    case .strip, .light: field.format == nil ? nil : 1
     case .fan(_, let fanField):
       switch fanField {
       case .name, .mode, .source, .holdMinPower, .startBoost: nil
@@ -165,30 +205,40 @@ public enum FieldCommit {
   }
 
   /// "400 °C is out of range: enter −327.6 to 327.6 °C. The value was not changed."
-  static func refusal(of text: String, for field: FieldID, locale: Locale) -> String {
+  static func refusal(
+    of text: String, for field: FieldID, locale: Locale, in content: DraftContent? = nil
+  ) -> String {
     var typed = ShownNumber.signed(quoted(text))
-    if let unit = FieldLabels.unit(field) { typed = ShownNumber.with(typed, unit) }
-    guard let format = field.format else {
+    if let unit = FieldLabels.unit(field, in: content) { typed = ShownNumber.with(typed, unit) }
+    guard let format = content.map({ $0.format(of: field) }) ?? field.format else {
       return "\(typed) is out of range. The value was not changed."
     }
-    let range = Wording(locale: locale).range(shownRange(of: format), of: field)
+    let range = Wording(locale: locale, content: content)
+      .range(takenRange(of: field, format), of: field)
     return "\(typed) is out of range: enter \(range). The value was not changed."
   }
 
   /// "Minimum power takes whole percent. The value was not changed.", "Startup
   /// temperature takes one decimal (0.1 °C). The value was not changed.": what a
   /// number with finer decimals than the field shows is refused with.
-  static func precisionRefusal(for field: FieldID, locale: Locale) -> String {
-    precision(of: field, label: FieldLabels.label(field), locale: locale)
+  static func precisionRefusal(
+    for field: FieldID, locale: Locale, in content: DraftContent? = nil
+  ) -> String {
+    precision(
+      of: field, label: FieldLabels.label(field, in: content), locale: locale, in: content)
       + " The value was not changed."
   }
 
   /// "Minimum power takes whole percent.", "Startup temperature takes one
   /// decimal (0.1 °C).": the decimals a number of `field`'s kind takes, for
   /// a control called `label`.
-  static func precision(of field: FieldID, label: String, locale: Locale) -> String {
-    let unit = FieldLabels.unit(field)
-    guard let format = field.format, format.fractionDigits > 0 else {
+  static func precision(
+    of field: FieldID, label: String, locale: Locale, in content: DraftContent? = nil
+  ) -> String {
+    let unit = FieldLabels.unit(field, in: content)
+    guard let format = content.map({ $0.format(of: field) }) ?? field.format,
+      format.fractionDigits > 0
+    else {
       let whole = unit.map { $0 == "%" ? "percent" : $0 } ?? "numbers"
       return "\(label) takes whole \(whole)."
     }
@@ -238,6 +288,22 @@ public enum FieldCommit {
   /// The field's raw range, cut to the values that are whole in the digits
   /// the field shows: −327.68…327.67 °C is given as −327.6 to 327.6 °C, so
   /// neither bound is a number the field would refuse.
+  /// The raw values an LED field takes, by the strip's most, 90, and not
+  /// by what a byte holds: the first LED is 1 to 90 as shown, and a zone
+  /// has 1 to 90. `nil` for every other field, which takes what it holds.
+  static func stripRange(of field: FieldID) -> ClosedRange<Int>? {
+    switch field {
+    case .light(_, .firstLED): 0...(Lighting.ledLimit - 1)
+    case .light(_, .ledCount): 1...Lighting.ledLimit
+    case .fan, .sensorOffset, .sensorName, .strip, .light: nil
+    }
+  }
+
+  /// The raw values a refusal names for `field`.
+  static func takenRange(of field: FieldID, _ format: FieldFormat) -> ClosedRange<Int> {
+    stripRange(of: field) ?? shownRange(of: format)
+  }
+
   static func shownRange(of format: FieldFormat) -> ClosedRange<Int> {
     let rawPerStep = rawPerShownStep(format)
     // Integer division rounds toward zero, which is into the range at both ends.
