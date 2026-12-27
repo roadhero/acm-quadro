@@ -79,6 +79,21 @@ struct ChartDrawing: Sendable {
   static let topOverhang: CGFloat = 8
   /// From one line of a label to the next.
   private static let lineHeight: CGFloat = 13
+  /// How far over its grid line a wide tick stands.
+  static let wideTickLift: CGFloat = 4
+
+  /// Where a tick of the fan-power axis is drawn, for the grid line at `y`
+  /// of a plot `plotWidth` wide, and which point of its text is put there.
+  /// A tick stands beside the plot, centred on its line. A wide one has no
+  /// room there: it ends where that room ends and stands over its line,
+  /// clear of the line and of what is written under the plot.
+  static func tickPlace(isWide: Bool, y: CGFloat, plotWidth: CGFloat) -> (
+    point: CGPoint, anchor: UnitPoint
+  ) {
+    isWide
+      ? (CGPoint(x: plotWidth + sideInset, y: y - wideTickLift), .bottomTrailing)
+      : (CGPoint(x: plotWidth + 4, y: y), .leading)
+  }
 
   /// `curve` from the plot's left edge to its right, on the axes of
   /// `geometry`, which do not move for it; empty without a curve.
@@ -103,6 +118,7 @@ struct ChartDrawing: Sendable {
     if let guide = presentation.predictionGuide {
       context.stroke(path(guide), with: .color(palette.ink), style: dotted)
     }
+    drawWideTicks(in: &context)
   }
 
   private var size: CGSize { geometry.size }
@@ -150,13 +166,17 @@ struct ChartDrawing: Sendable {
       lines.addLine(to: CGPoint(x: size.width, y: y))
       let left = FieldFormat.percent.string(output, locale: locale)
       context.draw(label(left, palette.label), at: CGPoint(x: -6, y: y), anchor: .trailing)
+      // A wide tick reaches into the plot and is drawn after all of it.
+      guard !tick.isWide else { continue }
       let colour = tick.isStop ? palette.warning : palette.axisText
-      let right = CGPoint(x: size.width + 4, y: y)
-      context.draw(label(tick.text, colour, bold: tick.isStop), at: right, anchor: .leading)
+      let place = Self.tickPlace(isWide: false, y: y, plotWidth: size.width)
+      context.draw(
+        label(tick.text, colour, bold: tick.isStop), at: place.point, anchor: place.anchor)
       if let above = tick.above {
         context.draw(
           label(above, colour, bold: tick.isStop),
-          at: CGPoint(x: right.x, y: right.y - Self.lineHeight), anchor: .leading)
+          at: CGPoint(x: place.point.x, y: place.point.y - Self.lineHeight),
+          anchor: place.anchor)
       }
     }
     for temperature in geometry.xTicks {
@@ -173,6 +193,20 @@ struct ChartDrawing: Sendable {
     context.draw(
       label(CurveChartCopy.unit, palette.label),
       at: CGPoint(x: size.width + 12, y: size.height + 4), anchor: .topLeading)
+  }
+
+  /// The ticks of the fan-power axis that reach into the plot, over
+  /// everything else there: under the curve's fill, which is opaque for
+  /// some display settings, the part of "may stop" inside the plot would
+  /// be lost and the axis would read "stop".
+  private func drawWideTicks(in context: inout GraphicsContext) {
+    for (output, tick) in zip(ChartGeometry.axisOutputs, presentation.rightTicks)
+    where tick.isWide {
+      let place = Self.tickPlace(isWide: true, y: geometry.y(output), plotWidth: size.width)
+      context.draw(
+        label(tick.text, tick.isStop ? palette.warning : palette.axisText, bold: tick.isStop),
+        at: place.point, anchor: place.anchor)
+    }
   }
 
   /// Hatching over the temperatures below the startup temperature, while

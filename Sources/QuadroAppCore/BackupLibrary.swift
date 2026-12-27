@@ -33,7 +33,14 @@ public enum BackupImportError: Error, Equatable, Sendable {
   case namesRequired
   /// A report or file that cannot be used, or a store failure, described.
   case invalid(String)
+  /// The store holds this backup: the same unit, second, firmware and
+  /// reports.
   case alreadyImported(id: String)
+  /// The store holds another backup of the same unit and second, `id`:
+  /// its firmware, settings or names are not the file's. A backup is
+  /// named by its unit and second, so the file's cannot be stored beside
+  /// it.
+  case sameSecond(id: String)
 }
 
 /// Where a bare config gets what it lacks: the selected device.
@@ -116,6 +123,10 @@ extension Backup {
   /// `context`. Nothing at `url` is changed. The backup's `origin` says
   /// which of the three it was, whatever origin an imported folder records.
   ///
+  /// A backup the store already holds throws `.alreadyImported`. Another
+  /// backup of the same unit and second, one that differs in its firmware,
+  /// settings or names, throws `.sameSecond` and is not stored.
+  ///
   /// A bare config carries no date and is stamped with the time of the
   /// import, so the same file imported later would be stored again. It is
   /// not: when a raw file with the same config and names is stored for the
@@ -131,6 +142,10 @@ extension Backup {
       // It is in the store, so the list should show it.
       await refresh()
       throw .alreadyImported(id: id)
+    } catch .sameSecond(let id) {
+      // The other backup is in the store, and is said to be in the list.
+      await refresh()
+      throw .sameSecond(id: id)
     }
     await refresh()
     return backup
@@ -207,6 +222,18 @@ extension BackupLibrary {
       }
       try environment.backups.save(backup)
     } catch BackupError.alreadyExists(let id) {
+      // The store names a backup by its unit and second. What it holds
+      // under that name is the file's backup only when it holds the same.
+      // A store that cannot be read has not said which it is.
+      let held: [Backup]
+      do {
+        held = try environment.backups.list(serial: backup.serial)
+      } catch {
+        throw .invalid(BackupFailure.describe(error))
+      }
+      if let stored = held.first(where: { $0.id == id }), stored != backup {
+        throw .sameSecond(id: id)
+      }
       throw .alreadyImported(id: id)
     } catch let error as BackupImportError {
       throw error

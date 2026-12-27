@@ -15,8 +15,8 @@ public enum SnapshotError: Error, Equatable, CustomStringConvertible {
   case notEncoded
   case noContext
   /// A window the scenario presents was not among the app's windows. The
-  /// payload says which.
-  case notFound(String)
+  /// payload says which, and what windows there were instead.
+  case notFound(String, among: String)
   /// Part of the main window's place in the picture has nothing drawn in it.
   case transparent
   /// A selected row of a sidebar holds no view that is known as its mark.
@@ -33,7 +33,8 @@ public enum SnapshotError: Error, Equatable, CustomStringConvertible {
     case .unreadableReference(let path): "the reference frame at \(path) is not an image"
     case .notEncoded: "the picture could not be encoded as PNG"
     case .noContext: "no graphics context could be made for a bitmap"
-    case .notFound(let what): "\(what) was not found among the app's windows"
+    case .notFound(let what, let among):
+      "\(what) was not found among the app's windows (\(among))"
     case .transparent: "part of the main window is missing from the picture"
     case .selectionWithoutMark: "a selected sidebar row has no mark that is known to draw"
     }
@@ -105,7 +106,8 @@ public enum SnapshotError: Error, Equatable, CustomStringConvertible {
       presented, sheets: windows.count(where: { $0.sheetParent != nil }),
       backdrops: windows.count(where: isBackdrop), popovers: windows.count(where: isPopover))
     {
-      throw SnapshotError.notFound(missing)
+      throw SnapshotError.notFound(
+        missing, among: listing(application.windows.map(note(of:))))
     }
     return try composite(windows, main: main)
   }
@@ -123,6 +125,42 @@ public enum SnapshotError: Error, Equatable, CustomStringConvertible {
     if wanted.hasAlert, backdrops < 1 { return "the backdrop window of its alert" }
     if wanted.hasPopover, popovers < 1 { return "the window of its popover" }
     return nil
+  }
+
+  /// A window as an error names it: by its classes and by what it is
+  /// presented on, which is all that tells the app's windows apart.
+  struct WindowNote: Equatable, Sendable {
+    var name: String
+    /// The class of the view its content stands in.
+    var frame: String?
+    var isVisible = true
+    var sheetParent: String?
+    var parent: String?
+    var children: [String] = []
+  }
+
+  private static func note(of window: NSWindow) -> WindowNote {
+    WindowNote(
+      name: window.className, frame: window.contentView?.superview?.className,
+      isVisible: window.isVisible, sheetParent: window.sheetParent?.className,
+      parent: window.parent?.className,
+      children: (window.childWindows ?? []).map(\.className))
+  }
+
+  /// The windows in one line, for the error that did not find one of them.
+  nonisolated static func listing(_ notes: [WindowNote]) -> String {
+    guard !notes.isEmpty else { return "there were none" }
+    return notes.map { note in
+      var parts = [note.name]
+      if let frame = note.frame { parts.append("framed by \(frame)") }
+      if !note.isVisible { parts.append("not visible") }
+      if let sheetParent = note.sheetParent { parts.append("a sheet of \(sheetParent)") }
+      if let parent = note.parent { parts.append("a child of \(parent)") }
+      if !note.children.isEmpty {
+        parts.append("with the children \(note.children.joined(separator: " and "))")
+      }
+      return parts.joined(separator: ", ")
+    }.joined(separator: "; ")
   }
 
   private static func isBackdrop(_ window: NSWindow) -> Bool {

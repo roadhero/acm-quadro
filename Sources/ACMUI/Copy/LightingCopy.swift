@@ -178,17 +178,21 @@ public enum LightingCopy {
     "Drag a zone or its ends, or focus it and use the arrow keys. Space switches between the"
     + " zone, its first LED and its last LED."
 
-  /// Where a zone that is being moved has come to an end of the strip.
-  public enum LaneEnd: Sendable { case first, last }
+  /// The end that stops a zone that is being moved: LED 1; the last LED
+  /// a zone can reach where that is the strip's last; or that LED on a
+  /// strip set shorter, where it is not the strip's last.
+  public enum LaneEnd: Sendable { case first, last, farthest }
 
-  /// What a lane says of its zone: "LEDs 16–40 · 25 LEDs". At an end of
-  /// the strip it says that in place of the count: "LEDs 66–90 · at the
-  /// last LED".
+  /// What a lane says of its zone: "LEDs 16–40 · 25 LEDs". Stopped by an
+  /// end it says that in place of the count: "LEDs 66–90 · at the last
+  /// LED", or on a shorter strip "LEDs 66–90 · at LED 90, the last a zone
+  /// can reach".
   public static func lane(first: Int, last: Int, at end: LaneEnd? = nil) -> String {
     let place: String =
       switch end {
       case .first: "at the first LED"
       case .last: "at the last LED"
+      case .farthest: "at LED \(Lighting.ledLimit), the last a zone can reach"
       case nil: leds(last - first + 1)
       }
     return "\(range(first: first, last: last)) · \(place)"

@@ -166,12 +166,21 @@ import QuadroKit
   /// By device, the backup the answer was about: an answer about one
   /// backup of another unit is none about another.
   @ObservationIgnored private var answeredAboutAnotherUnit: [String: Backup.ID] = [:]
-  /// The firmware versions the notice before a write to hardware was
-  /// accepted for in this run, whatever became of the record.
-  @ObservationIgnored private var noticeAccepted: Set<Int> = []
+  /// The units, each on its firmware, that the notice before a write to
+  /// hardware was accepted for in this run, whatever became of the record.
+  @ObservationIgnored private var noticeAccepted: Set<FirstWriteNoticeRecord.Unit> = []
   /// And those it was accepted for in this run before a write that
   /// changes the lighting.
-  @ObservationIgnored private var noticeAcceptedForLighting: Set<Int> = []
+  @ObservationIgnored private var noticeAcceptedForLighting: Set<FirstWriteNoticeRecord.Unit> = []
+  /// The app is being opened on real devices and has not yet said what
+  /// became of it. Observed: the buttons that ask for it wait.
+  private var isOpeningOnHardware = false
+  /// The app has opened on real devices in this run, and this one is
+  /// still here. Observed: it is not offered a second time.
+  private var isOpenOnHardware = false
+  /// What the field being edited left in the status row when a button of
+  /// an alert had it enter its text: see `nameInTheRow`.
+  @ObservationIgnored private var lineOfTheField: PageNotice?
   /// Counts the changes of `attempts` and `rereadSinceFailure`. Observed,
   /// so that a view that showed `saveStanding` asks for it again.
   private var standingRevision = 0
@@ -232,10 +241,14 @@ import QuadroKit
   /// (`DeviceModel.lastReadIsOutdated`) is read first, and the review opens
   /// when that read is in: see `readFirst`.
   public func requestWrite(on device: DeviceModel) {
-    afterReading(device) { [self] in
-      let storesAgain = !device.draft.isDirty && !device.unsavedReports.isEmpty
-      openWriteReview(storesAgain ? .resave : .draft, on: device)
-    }
+    afterReading(device) { [self] in openDraftsReview(on: device) }
+  }
+
+  /// The review `requestWrite` asks for, at once: of the draft, or of what
+  /// a failed write left to store again when the draft holds no edit.
+  private func openDraftsReview(on device: DeviceModel) {
+    let storesAgain = !device.draft.isDirty && !device.unsavedReports.isEmpty
+    openWriteReview(storesAgain ? .resave : .draft, on: device)
   }
 
   /// Asks about restoring `backup` onto `device`. A device that is away or
@@ -303,7 +316,8 @@ import QuadroKit
     // stored, and declining leaves no trace. The review is kept, and is
     // what its Cancel goes back to.
     if needsFirstWriteNotice(before: kind, on: device) {
-      window.sheet = .firstWriteNotice(serial: device.id, kind)
+      window.sheet = .firstWriteNotice(
+        serial: device.id, kind, lighting: changesLighting(kind, on: device))
       return
     }
 
@@ -363,26 +377,33 @@ import QuadroKit
 
   /// Whether a write to `device` is preceded by the notice: its writes
   /// reach hardware, and the notice was accepted neither in this run nor
-  /// on record for the firmware it runs. A firmware that was not read
-  /// was accepted for nothing.
+  /// on record for this unit on the firmware it runs. A unit whose
+  /// firmware was not read was accepted for nothing.
   func needsFirstWriteNotice(for device: DeviceModel) -> Bool {
     guard environment.isHardware else { return false }
-    guard let firmware = device.snapshot?.status.firmware else { return true }
-    return !noticeAccepted.contains(firmware)
-      && !environment.firstWriteNotice.acceptedFirmware().contains(firmware)
+    guard let unit = noticeUnit(of: device) else { return true }
+    return !noticeAccepted.contains(unit)
+      && !environment.firstWriteNotice.acceptedUnits().contains(unit)
   }
 
   /// Whether confirming `kind` on `device` is preceded by the notice:
-  /// before the first write to hardware on its firmware, and once more
+  /// before the first write to this unit on its firmware, and once more
   /// before the first that changes a byte of the lighting. The app cannot
   /// see the LEDs, so that write is accepted for itself.
   func needsFirstWriteNotice(before kind: ReviewKind, on device: DeviceModel) -> Bool {
     guard environment.isHardware else { return false }
     if needsFirstWriteNotice(for: device) { return true }
     guard changesLighting(kind, on: device) else { return false }
-    guard let firmware = device.snapshot?.status.firmware else { return true }
-    return !noticeAcceptedForLighting.contains(firmware)
-      && !environment.firstWriteNotice.acceptedForLighting().contains(firmware)
+    guard let unit = noticeUnit(of: device) else { return true }
+    return !noticeAcceptedForLighting.contains(unit)
+      && !environment.firstWriteNotice.acceptedForLighting().contains(unit)
+  }
+
+  /// What the notice is accepted for on `device`: the unit and the
+  /// firmware it was last read to run; `nil` for one that was not read.
+  private func noticeUnit(of device: DeviceModel) -> FirstWriteNoticeRecord.Unit? {
+    guard let firmware = device.snapshot?.status.firmware else { return nil }
+    return FirstWriteNoticeRecord.Unit(serial: device.id, firmware: firmware)
   }
 
   /// Whether `kind`, confirmed on `device`, changes a byte of its lighting,
@@ -423,22 +444,24 @@ import QuadroKit
   /// Cancel and Escape of the notice: nothing is sent, and the review it
   /// came from is on screen again.
   public func cancelFirstWriteNotice() {
-    guard case .firstWriteNotice(let serial, let kind) = window.sheet else { return }
+    guard case .firstWriteNotice(let serial, let kind, _) = window.sheet else { return }
     window.sheet = .review(serial: serial, kind)
   }
 
-  /// "I understand, write": the firmware is put on record, and the review
-  /// is confirmed again, by the one path that writes. A record that cannot
-  /// be written holds for this run, and the notice comes again in the next.
+  /// "I understand, write": the unit and its firmware are put on record,
+  /// and the review is confirmed again, by the one path that writes. A
+  /// record that cannot be written holds for this run, and the notice
+  /// comes again in the next.
   public func acceptFirstWriteNotice() async {
-    guard case .firstWriteNotice(let serial, let kind) = window.sheet,
+    // Accepted for what the notice said: whether the write changes the
+    // lighting is the route's, as found when the notice was put up.
+    guard case .firstWriteNotice(let serial, let kind, let lighting) = window.sheet,
       let device = model.device(serial: serial)
     else { return }
-    if let firmware = device.snapshot?.status.firmware {
-      let lighting = changesLighting(kind, on: device)
-      noticeAccepted.insert(firmware)
-      if lighting { noticeAcceptedForLighting.insert(firmware) }
-      try? environment.firstWriteNotice.accept(firmware, lighting: lighting)
+    if let unit = noticeUnit(of: device) {
+      noticeAccepted.insert(unit)
+      if lighting { noticeAcceptedForLighting.insert(unit) }
+      try? environment.firstWriteNotice.accept(unit, lighting: lighting)
     }
     window.sheet = .review(serial: serial, kind)
     await confirm(kind, on: device)
@@ -461,6 +484,9 @@ import QuadroKit
     let named = alert.flatMap(self.device(of:))
     if let named, let device, named !== device { return }
     let device = named ?? device
+    let noticeBefore = window.notice
+    lineOfTheField = nil
+    defer { nameInTheRow(device, since: noticeBefore) }
 
     switch action {
     case .dismiss:
@@ -477,7 +503,9 @@ import QuadroKit
       openWriteReview(.resave, on: device)
     case .reviewChanges:
       guard let device, !isSheetInTheWay(), await readFirst(device) else { return }
-      requestWrite(on: device)
+      // Read above where it could be: what is refused now is said before
+      // this returns, and not by a task after it.
+      openDraftsReview(on: device)
     case .continueToReview:
       guard let device, case .crossUnit(let confirmation) = alert, !isSheetInTheWay(),
         await readFirst(device)
@@ -505,6 +533,88 @@ import QuadroKit
       // Still here: the quit was refused, or nothing quits (a staged
       // frame). The agreement was for this one quit.
       window.quitConfirmed = false
+    case .openOnHardware(let readOnly):
+      await openOnHardware(readOnly: readOnly)
+    }
+  }
+
+  // MARK: - Opening on real devices
+
+  /// Whether the window's buttons that open the app on real devices take
+  /// a press now: the launch offers it, and nothing stands in the way of
+  /// this app quitting once the other is open, which a sheet or a write
+  /// would.
+  public var canOpenOnHardware: Bool {
+    environment.offersHardware && window.sheet == nil && !isWriting && !isOpeningOnHardware
+      && !isOpenOnHardware
+  }
+
+  /// Said in the page's row when the app has opened on real devices and
+  /// this one could not quit.
+  static let openElsewhere =
+    "The app is open on the QUADRO in another window. This demo window can be closed."
+
+  /// Asks, in an alert, whether to open the app again on real devices,
+  /// to write or, with `readOnly`, only to read. Nothing is started
+  /// before the answer.
+  public func requestOpenOnHardware(readOnly: Bool) {
+    guard canOpenOnHardware else { return }
+    window.enqueue(.openOnHardware(readOnly: readOnly))
+  }
+
+  /// The answer to that question: the app is opened again, and once it
+  /// has finished launching this one quits. The question said that the
+  /// demo's changes are not carried over, so the quit asks nothing more.
+  /// A launch that did not open leaves this app as it is and says so.
+  private func openOnHardware(readOnly: Bool) async {
+    guard canOpenOnHardware, let open = environment.openOnHardware else { return }
+    isOpeningOnHardware = true
+    let outcome = await open(readOnly)
+    isOpeningOnHardware = false
+    switch outcome {
+    case .opened:
+      window.quitConfirmed = true
+      environment.terminate()
+      // Still here: the quit was refused, by a sheet, a write or a field
+      // that came up while the other launch was awaited. The app is open
+      // there all the same: this window says so and offers it no more.
+      window.quitConfirmed = false
+      isOpenOnHardware = true
+      window.notice = .info(Self.openElsewhere)
+    case .notOpened:
+      window.enqueue(.notOpenedOnHardware(bundleMissing: false))
+    case .bundleMissing:
+      window.enqueue(.notOpenedOnHardware(bundleMissing: true))
+    }
+  }
+
+  /// What a button of an alert left in the status row since `before`, said
+  /// of `device`: the row belongs to the page that is showing, and an
+  /// alert can be about a device whose page is not. The line then leads
+  /// with the device it is about, as the alert's title names it. A line
+  /// about the device that is showing names none.
+  ///
+  /// Only the flows' own line is named. What the field of the showing page
+  /// said when it was asked to enter its text is about that page, and the
+  /// field takes it back by its wording: it is left as it is.
+  private func nameInTheRow(_ device: DeviceModel?, since before: PageNotice?) {
+    guard let device, let notice = window.notice, notice != before, notice != lineOfTheField
+    else { return }
+    if let named = inTheRow(notice, about: device) { window.notice = named }
+  }
+
+  /// `notice` as the row says it of `device`: led by the device's name
+  /// while another device's page is showing, as it is for the showing
+  /// device. `nil` while no page is showing.
+  private func inTheRow(_ notice: PageNotice, about device: DeviceModel) -> PageNotice? {
+    guard let shown = window.route?.serial else { return nil }
+    guard shown != device.id else { return notice }
+    let name = FailureCopy.name(of: DeviceFacts(device, in: model))
+    switch notice {
+    case .refused(let text, let ofTypedValue):
+      return .refused("\(name): \(text)", ofTypedValue: ofTypedValue)
+    case .info(let text):
+      return .info("\(name): \(text)")
     }
   }
 
@@ -523,15 +633,16 @@ import QuadroKit
   /// until it is read again.
   ///
   /// A device that is no longer unreadable takes back the refusal that it
-  /// could not be read, where the window still says so of it.
+  /// could not be read, where the window still says so of it: under its
+  /// name while another device's page is showing.
   public func deviceChanged(_ device: DeviceModel, from old: DeviceState, to new: DeviceState) {
     if case .offline = new {
       dropReconnectionAlerts(of: device.id)
       // Whatever alert comes when it is back is about that reconnection.
       restoreAskedAbout[device.id] = nil
     }
-    if case .unreadable = old, !Self.isUnreadable(new), window.route?.serial == device.id,
-      window.notice == .refused(Self.couldNotBeRead)
+    if case .unreadable = old, !Self.isUnreadable(new), let notice = window.notice,
+      notice == inTheRow(.refused(Self.couldNotBeRead), about: device)
     {
       window.notice = nil
     }
@@ -540,7 +651,9 @@ import QuadroKit
       device: device.draft.device, unsaved: device.unsavedReports,
       hasFailure: device.failure != nil,
       isFirstReadSinceAttach: device.firstReadsAfterAttach != firstReadsSeen[device.id, default: 0])
-    if unavailable(device) == nil { firstReadsSeen[device.id] = device.firstReadsAfterAttach }
+    // Counted as seen by the state this call is told of, which is the one
+    // the alert was decided by, and not by where the device has gone since.
+    if Self.isRead(new) { firstReadsSeen[device.id] = device.firstReadsAfterAttach }
     guard let route else { return }
     // A restore of an earlier run has the alert to itself, and has it once.
     if let restore = device.unfinishedRestore, restore.isFromEarlierRun {
@@ -692,7 +805,7 @@ import QuadroKit
     switch route {
     case .backupFailed, .nothingSent: attempt = tries.last { $0.alert == asked }?.attempt
     case .verifyFailed, .disconnected, .writeFailed, .reconnected, .crossUnit, .deleteBackup,
-      .quit:
+      .quit, .openOnHardware, .notOpenedOnHardware:
       break
     }
     var plan = attempt?.plan
@@ -759,7 +872,8 @@ import QuadroKit
         // this run: a listed one has answered above.
         deletesBackupOfRestore = .forGood
       }
-    case .verifyFailed, .disconnected, .writeFailed, .backupFailed, .nothingSent, .quit:
+    case .verifyFailed, .disconnected, .writeFailed, .backupFailed, .nothingSent, .quit,
+      .openOnHardware, .notOpenedOnHardware:
       break
     }
     let text = FailureCopy.alert(
@@ -803,7 +917,7 @@ import QuadroKit
     func sends(_ button: AlertText.Button) -> Bool {
       switch button.action {
       case .restoreAutomaticBackup, .writeAgain, .reviewChanges, .continueToReview: true
-      case .dismiss, .showBackupFolder, .deleteBackup, .quit: false
+      case .dismiss, .showBackupFolder, .deleteBackup, .quit, .openOnHardware: false
       }
     }
     guard text.buttons.contains(where: sends) else { return text }
@@ -972,6 +1086,8 @@ import QuadroKit
   private func commitPendingEdit() -> Bool {
     let noticeBefore = window.notice
     window.commitPendingEdit()
+    // Whatever the field put in the row is its own line.
+    if window.notice != noticeBefore { lineOfTheField = window.notice }
     if window.hasTypedText { return false }
     if case .refused = window.notice, window.notice != noticeBefore { return false }
     return true
@@ -1145,6 +1261,15 @@ import QuadroKit
     if case .unreadable = state { true } else { false }
   }
 
+  /// Whether `state` is one of a device that is attached, read and at
+  /// rest: the states `unavailable` has no reason against.
+  private static func isRead(_ state: DeviceState) -> Bool {
+    switch state {
+    case .inSync, .draftPending, .verifyFailed, .writeIncomplete: true
+    case .offline, .connecting, .unreadable, .writing: false
+    }
+  }
+
   /// Why confirming `kind` would send nothing; `nil` when it has a pass.
   private func nothingToSend(_ kind: ReviewKind, to device: DeviceModel) -> String? {
     guard let plan = plan(for: kind, on: device) else {
@@ -1255,7 +1380,7 @@ import QuadroKit
     switch route {
     case .backupFailed, .nothingSent: break
     case .verifyFailed, .disconnected, .writeFailed, .reconnected, .crossUnit, .deleteBackup,
-      .quit:
+      .quit, .openOnHardware, .notOpenedOnHardware:
       return true
     }
     guard window.alert != route, !window.waitingAlerts.contains(route) else { return false }
@@ -1275,7 +1400,7 @@ import QuadroKit
     case .backupFailed(let reason): .backupFailed("\(serial)\(serialSeparator)\(reason)")
     case .nothingSent(let reason): .nothingSent("\(serial)\(serialSeparator)\(reason)")
     case .verifyFailed, .disconnected, .writeFailed, .reconnected, .crossUnit, .deleteBackup,
-      .quit:
+      .quit, .openOnHardware, .notOpenedOnHardware:
       route
     }
   }
@@ -1296,7 +1421,7 @@ import QuadroKit
       guard let parts = split(payload) else { return (route, nil) }
       return (.nothingSent(parts.reason), parts.serial)
     case .verifyFailed, .disconnected, .writeFailed, .reconnected, .crossUnit, .deleteBackup,
-      .quit:
+      .quit, .openOnHardware, .notOpenedOnHardware:
       return (route, nil)
     }
   }
@@ -1314,7 +1439,7 @@ import QuadroKit
       // Without a serial there was one device when it was queued: the one
       // whose try raised it.
       return (tries.last { $0.alert == route }?.serial).flatMap(model.device(serial:))
-    case .deleteBackup, .quit:
+    case .deleteBackup, .quit, .openOnHardware, .notOpenedOnHardware:
       return nil
     }
   }

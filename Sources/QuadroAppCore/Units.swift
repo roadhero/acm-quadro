@@ -123,7 +123,9 @@ public struct FieldFormat: Equatable, Sendable {
 
     var body = Substring(trimmed)
     let isNegative = body.first == "-" || body.first == "\u{2212}"
-    if isNegative { body.removeFirst() }
+    // One sign: a plus is taken as none, and nothing but the number may
+    // follow either.
+    if isNegative || body.first == "+" { body.removeFirst() }
 
     // Splitting on the locale's separator only: the other locale's separator,
     // and any grouping separator, stays in a part and fails the digit check.

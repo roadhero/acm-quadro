@@ -6,7 +6,7 @@ ACM is an unofficial macOS configurator for the Aqua Computer QUADRO fan control
 
 ## Status
 
-- Version 0.2.0. Early software; see [`CHANGELOG.md`](./CHANGELOG.md).
+- Version 0.2.1. Early software; see [`CHANGELOG.md`](./CHANGELOG.md).
 - Tested on hardware, on one unit with firmware 1034: reading; writing and writing back a setting; persistence across a power cycle; restore; and, with a fan and a temperature sensor connected, writing a fan's mode, its curve and names, after which the fan followed the sensor through the written curve.
 - Not yet shown: every other setting, any other unit, any other firmware.
 - Lighting for the LED strip of a QUADRO that runs on its own is new in 0.2.0. It has been tried on the simulated demo device only. The layout of the lighting settings is not confirmed, no lighting setting has been written to an LED strip, every lighting setting is marked "Not yet confirmed", and after a write that changes the lighting the app says that it cannot see the LEDs. The Lighting page is on ⌘6; the Device page moved from ⌘6 to ⌘7.
@@ -46,14 +46,16 @@ open -n .build/ACM.app --args --hardware-read-only    # reads devices, sends not
 open -n .build/ACM.app --args --hardware              # reads and writes
 ```
 
-Give the flag alone. Start with `--hardware-read-only`: the app then reads the device and shows what it holds, and every command that writes or restores is disabled.
+Give the flag alone. With `--hardware-read-only` the app reads the device and shows what it holds, and every command that writes or restores is disabled: a way to look at a unit before writing to it.
+
+Without a terminal: open the app, which starts on the simulated demo device, and choose "Open on Hardware…" or "Open Read-Only…" beside the demo banner. The app asks first, then opens again on the connected QUADRO and closes the demo window. Changes made on the demo device are not carried over. If the app does not open there, the demo window stays and says so: another program may be using the device.
 
 Before a write, with `--hardware`, the app:
 
 - reads the device and validates what it read: length, report ID and checksum;
 - stores a backup of the settings and the names. Without a stored backup nothing is sent;
 - shows a review of every change, with a warning for a setting that can stop a fan or keep it from running;
-- before the first write, and again on a firmware it was not accepted for, shows a notice that has to be accepted. Before the first write that changes the lighting it shows the notice once more, with a line about the lighting.
+- before the first write to each unit, and again when that unit runs a firmware it was not accepted on, shows a notice that has to be accepted. Before the first write or restore that changes the lighting it shows the notice once more, with a line about the lighting.
 
 After a write it reads the device back and compares. When a write fails it says what a fresh read of the device shows and offers to restore the backup. Any backup can be restored from the Device page.
 
@@ -68,7 +70,7 @@ The app does not know what is connected to a channel. It warns, and it still wri
 
 In that folder, `Backups/<serial>/<stamp>/` holds one backup of a device: `config.bin`, `names.bin` and `info.json`. `LightPresets/` holds the lighting presets, one file each, apart from the fan presets in `Presets/`; `strip-lengths.json` holds how many LEDs the strip of each device is said to have, which the app uses for its preview only. On real hardware, `Logs/<launch>/<serial>/` holds every exchange with a device: a numbered `.bin` file each, and one line each in `log.txt`.
 
-Going back to an older version is not supported. The app's own record of an unfinished write or restore (`pending.json` in that folder) is not interchangeable between versions: once 0.1.2 has written it, 0.1.1 does not read it. A newer version reads what an older one wrote: 0.2.0 reads what 0.1.2 wrote. Backups have the same format in all three versions, and a backup always held the lighting settings.
+Going back to an older version is not supported. The app's own record of an unfinished write or restore (`pending.json` in that folder) is not interchangeable between versions: once 0.1.2 has written it, 0.1.1 does not read it. A newer version reads what an older one wrote: 0.2.1 and 0.2.0 read what 0.1.2 wrote. The record of the notice before the first write (`first-write-notice.json`) is new in 0.2.1: an older version does not read it and shows the notice again. Backups have the same format in all four versions, and a backup always held the lighting settings.
 
 ### Recovery
 
@@ -88,7 +90,7 @@ The package also builds `quadro-bench`, an engineering tool with fewer safeguard
 
 **What ACM does to limit harm.** Before any write it reads the device, validates it and stores a backup. It shows a review of every change and warns about a setting that can stop a fan. It reads the device back after writing, and it can restore the backup. It has a read-only mode. It runs on a simulated demo device unless it is started with an explicit hardware flag. These steps reduce the risk. They do not remove it.
 
-**What has been tested.** Version 0.2.0 is early software. Tested on hardware, on one unit with firmware 1034: reading; writing and writing back a setting; persistence across a power cycle; restore; and, with a fan and a temperature sensor connected, writing a fan's mode, its curve and names, after which the fan followed the sensor through the written curve. Not yet shown: every other setting, any other unit, any other firmware. Lighting has not been tested on an LED strip.
+**What has been tested.** Version 0.2.1 is early software. Tested on hardware, on one unit with firmware 1034: reading; writing and writing back a setting; persistence across a power cycle; restore; and, with a fan and a temperature sensor connected, writing a fan's mode, its curve and names, after which the fan followed the sensor through the written curve. Not yet shown: every other setting, any other unit, any other firmware. Lighting has not been tested on an LED strip. Opening the app on a QUADRO from the demo window is new in 0.2.1 and was tried on the simulated demo device.
 
 **No warranty.** ACM is provided "as is", without warranty of any kind, under the [MIT licence](./LICENSE). You use it at your own risk.
 

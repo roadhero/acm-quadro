@@ -2,8 +2,8 @@ import AppKit
 import QuadroAppCore
 
 /// Everything the views and flows reach outside the app for: the clock, the
-/// time zone, the locale of what is spoken, announcements, Finder and the
-/// Trash.
+/// time zone, the locale of what is spoken, announcements, Finder, the
+/// Trash and the browser.
 public struct UIEnvironment: Sendable {
   public var directories: AppDirectories
   public var now: @Sendable () -> Date
@@ -15,6 +15,8 @@ public struct UIEnvironment: Sendable {
   public var terminate: @MainActor @Sendable () -> Void
   public var reveal: @MainActor @Sendable (URL) -> Void
   public var trash: @Sendable (URL) throws -> Void
+  /// Opens a page of the web in the browser.
+  public var openLink: @MainActor @Sendable (URL) -> Void
   /// Whether the system's keyboard navigation is on, with which Tab reaches
   /// buttons and a button can be given the keyboard. Asked when it matters:
   /// the setting can change while the app runs.
@@ -37,8 +39,18 @@ public struct UIEnvironment: Sendable {
   /// and in every test. A first write is then preceded by a notice
   /// (`FirstWriteNoticeCopy`).
   public var isHardware: Bool
-  /// The firmware versions that notice was accepted for.
+  /// The units, each on its firmware, that notice was accepted for.
   public var firstWriteNotice: FirstWriteNoticeRecord
+  /// Opens the app again on real devices, read-only or not, and says what
+  /// became of that launch; `nil` where that is not offered. Only the
+  /// composition root gives one, and only to the demo device of a bundle:
+  /// a staged frame, hardware and every test have none, and `live` gives
+  /// none.
+  public var openOnHardware:
+    (@MainActor @Sendable (_ readOnly: Bool) async -> HardwareRelaunch.Outcome)?
+  /// Whether the window offers to open the app on real devices: its
+  /// devices are simulated, and the composition root said how.
+  public var offersHardware: Bool { isSimulated && openOnHardware != nil }
 
   public init(
     directories: AppDirectories,
@@ -53,9 +65,11 @@ public struct UIEnvironment: Sendable {
     isSimulated: Bool = false,
     exchangeLog: URL? = nil,
     uptime: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-    isHardware: Bool = false
+    isHardware: Bool = false,
+    openLink: @escaping @MainActor @Sendable (URL) -> Void = { _ in }
   ) {
     self.isHardware = isHardware
+    self.openLink = openLink
     self.firstWriteNotice = FirstWriteNoticeRecord(in: directories.root)
     self.directories = directories
     self.now = now
@@ -73,8 +87,9 @@ public struct UIEnvironment: Sendable {
 }
 
 extension UIEnvironment {
-  /// The system's clock, time zone and locale, VoiceOver, Finder and the Trash. The
-  /// only place in the views' module that names any of them. `isSimulated`
+  /// The system's clock, time zone and locale, VoiceOver, Finder, the Trash and
+  /// the browser. The only place in the views' module that names any of
+  /// them. `isSimulated`
   /// is the composition root's to say: it alone knows the provider.
   /// So is `exchangeLog`: it makes the provider that keeps the log.
   /// And so is `isHardware`.
@@ -103,6 +118,7 @@ extension UIEnvironment {
       reveal: { NSWorkspace.shared.activateFileViewerSelecting([$0]) },
       trash: { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) },
       isFullKeyboardAccessEnabled: { NSApplication.shared.isFullKeyboardAccessEnabled },
-      isSimulated: isSimulated, exchangeLog: exchangeLog, isHardware: isHardware)
+      isSimulated: isSimulated, exchangeLog: exchangeLog, isHardware: isHardware,
+      openLink: { NSWorkspace.shared.open($0) })
   }
 }

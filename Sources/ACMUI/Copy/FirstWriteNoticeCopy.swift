@@ -1,6 +1,7 @@
-/// The notice before the first write to real hardware, and again for a
-/// firmware it was not accepted for. Nothing is added to the words and
-/// nothing is widened, in particular not what has been tested.
+/// The notice before the first write to a unit of real hardware, and again
+/// on a firmware it was not accepted for on that unit. Nothing is added to
+/// the words and nothing is widened, in particular not what has been
+/// tested.
 public enum FirstWriteNoticeCopy {
   public static let title = "Before you write to the device"
 

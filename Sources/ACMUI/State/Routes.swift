@@ -71,8 +71,10 @@ public enum SheetRoute: Equatable, Sendable {
   case review(serial: String, ReviewKind)
   case writing(serial: String, WritePlan)
   /// The notice before the first write to hardware, between the confirmed
-  /// review of that kind and anything being sent.
-  case firstWriteNotice(serial: String, ReviewKind)
+  /// review of that kind and anything being sent. `lighting` is whether
+  /// that write changes the lighting, as it was found when the notice was
+  /// put up: the notice says so, and is accepted for what it said.
+  case firstWriteNotice(serial: String, ReviewKind, lighting: Bool = false)
   case savePreset(serial: String, fan: Int)
   case renamePreset, deletePreset
   /// The three sheets of the lighting presets.
@@ -106,10 +108,19 @@ public enum AlertRoute: Equatable, Sendable {
   case crossUnit(RestoreConfirmation)
   case deleteBackup(Backup, permanently: Bool)
   case quit(QuitPrompt)
+  /// Asked on the demo device before the app is opened again on real
+  /// devices, to write or, with `readOnly`, only to read.
+  case openOnHardware(readOnly: Bool)
+  /// The app was asked to open on real devices and did not; with
+  /// `bundleMissing`, because its bundle is no longer where it was.
+  case notOpenedOnHardware(bundleMissing: Bool)
 }
 
 /// What a button of an alert, or of the "Save not confirmed" row, asks for.
 public enum AlertAction: Equatable, Sendable {
   case dismiss, restoreAutomaticBackup, writeAgain, reviewChanges, showBackupFolder
   case continueToReview, deleteBackup, quit
+  /// Opens the app again on real devices and, once it is open, quits this
+  /// one.
+  case openOnHardware(readOnly: Bool)
 }

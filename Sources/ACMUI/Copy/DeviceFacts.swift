@@ -102,8 +102,15 @@ public struct DeviceFacts: Equatable, Sendable {
   public var unconfirmedWriteChangedLighting = false
   /// What going back to the backup from before the write does with the
   /// draft, as the flows know (`FlowController.draftOnGoingBack`). `.kept`
-  /// without them.
+  /// without them. `.keptRestoreAbandoned` and
+  /// `.keptRestoreOnRecordAbandoned` keep the draft too, and end a restore
+  /// that was not finished.
   public var draftOnGoingBack = DraftOnGoingBack.kept
+  /// Going back leaves the settings of the draft's failed write as changes
+  /// of the draft, as the model says
+  /// (`DeviceModel.failedWritesSettingsStayOnGoingBack`): said where the
+  /// draft shows no change now.
+  public var failedWritesSettingsStayOnGoingBack = false
   /// The record of unconfirmed saves cannot be read, as the model says
   /// (`DeviceModel.pendingRecordIsDamaged`): the reports count as unsaved
   /// for that reason, and without a failed write of this run the app knows
@@ -177,6 +184,7 @@ public struct DeviceFacts: Equatable, Sendable {
     hasReadings = device.live != nil
     backupOnRecordDate = device.automaticBackupIsFromEarlierRun ? device.automaticBackup?.date : nil
     backupGoneDate = device.automaticBackupGoneDate
+    failedWritesSettingsStayOnGoingBack = device.failedWritesSettingsStayOnGoingBack
     listedDevices = model.devices.count
     if let label, !label.isEmpty {
       labelIsUnique = !model.devices.contains {

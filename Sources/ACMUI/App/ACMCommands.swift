@@ -765,6 +765,7 @@ public struct CommandAvailability: Equatable, Sendable {
 /// the pasteboard items of Edit and, through `SidebarCommands`, Hide
 /// Sidebar on ⌃⌘S: without it the system's item is on ⌥⌘S. The app menu's
 /// About item opens the system's panel with one line added (`AboutPanel`).
+/// Help has one item of the app's (`HelpItems`).
 public struct ACMCommands: Commands {
   private let root: AppRoot
 
@@ -801,8 +802,22 @@ public struct ACMCommands: Commands {
     CommandMenu(CommandAvailability.Menu.device.rawValue) {
       FocusedCommandItems(menu: .device, root: root)
     }
-    // No help book, and no second item for the sidebar there.
-    CommandGroup(replacing: .help) {}
+    // No help book, and no second item for the sidebar there: one item,
+    // which opens the README.
+    CommandGroup(replacing: .help) {
+      HelpItems(environment: root.environment)
+    }
+  }
+}
+
+/// The Help menu's one item: it opens the published README in the browser.
+struct HelpItems: View {
+  let environment: UIEnvironment
+
+  var body: some View {
+    Button(HelpCopy.item) {
+      if let page = URL(string: HelpCopy.page) { environment.openLink(page) }
+    }
   }
 }
 

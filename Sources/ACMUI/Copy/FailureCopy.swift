@@ -151,7 +151,7 @@ public enum FailureCopy {
     switch route {
     case .verifyFailed, .disconnected, .writeFailed, .reconnected, .backupFailed, .nothingSent:
       true
-    case .crossUnit, .deleteBackup, .quit:
+    case .crossUnit, .deleteBackup, .quit, .openOnHardware, .notOpenedOnHardware:
       false
     }
   }
@@ -237,6 +237,10 @@ public enum FailureCopy {
             + " has, and what it has saved, is not known until it is read again."
         ],
         buttons: [cancel, .init(title: "Quit", action: .quit)], defaultButton: 0)
+    case .openOnHardware(let readOnly):
+      return DemoCopy.openOnHardwareQuestion(readOnly: readOnly)
+    case .notOpenedOnHardware(let bundleMissing):
+      return DemoCopy.notOpenedOnHardware(bundleMissing: bundleMissing)
     }
   }
 

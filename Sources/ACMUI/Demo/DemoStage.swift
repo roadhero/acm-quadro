@@ -262,6 +262,8 @@ public struct DemoRefusal: Error, Equatable, Sendable {
   private weak var window: NSWindow?
   private var isStaged = false
   private var isCapturing = false
+  /// What the picture was last refused for, while that is waited out.
+  private var refused: SnapshotError?
   private var isClosed = false
   private var ending: CheckedContinuation<Int32, Never>?
   private var watchdog: Task<Void, Never>?
@@ -334,7 +336,7 @@ public struct DemoRefusal: Error, Equatable, Sendable {
     let limit = Self.launchTimeout
     watchdog = Task { [weak self] in
       guard (try? await Task.sleep(for: limit)) != nil, let self, !self.isClosed else { return }
-      exit(self.end(.failed(Self.sentence(self.scenario.id, self.missing() ?? .signal))))
+      exit(self.end(.failed(self.sentenceAtTheEnd())))
     }
   }
 
@@ -412,7 +414,7 @@ public struct DemoRefusal: Error, Equatable, Sendable {
     let limit = captureTimeout
     let deadline = Task { [weak self] in
       guard (try? await Task.sleep(for: limit)) != nil, let self else { return }
-      self.finish(.failed(Self.sentence(self.scenario.id, self.missing() ?? .signal)))
+      self.finish(.failed(self.sentenceAtTheEnd()))
     }
     defer { deadline.cancel() }
     return await withCheckedContinuation { continuation in
@@ -476,6 +478,27 @@ public struct DemoRefusal: Error, Equatable, Sendable {
     return nil
   }
 
+  /// Whether a picture that was refused for `error` is tried again at the
+  /// next signal. A window the scenario presents may not be there yet: an
+  /// alert that follows a sheet comes after the sheet has gone, and until
+  /// then the sheet is the one window presented. Every other refusal is of
+  /// what is there, and waiting does not change it.
+  nonisolated static func waitsOn(_ error: any Error) -> Bool {
+    if case SnapshotError.notFound = error { return true }
+    return false
+  }
+
+  /// What a launch that ran out of time says it failed on: what is still
+  /// missing; else what the picture was last refused for; else that no
+  /// signal came.
+  nonisolated static func missingAtTheEnd(_ missing: Missing?, refused: SnapshotError?) -> Missing {
+    missing ?? refused.map { .capture("\($0)") } ?? .signal
+  }
+
+  private func sentenceAtTheEnd() -> String {
+    Self.sentence(scenario.id, Self.missingAtTheEnd(missing(), refused: refused))
+  }
+
   nonisolated static func missing(after error: any Error) -> Missing {
     switch error {
     case DemoRigError.expectedNotReached: .expected
@@ -533,6 +556,8 @@ public struct DemoRefusal: Error, Equatable, Sendable {
       if let snapshot = outputs.snapshot {
         let picture = try Snapshotter.image(
           expecting: Snapshotter.Presented(scenario.expected))
+        // Taken: a launch that fails later does not fail on what was waited out.
+        refused = nil
         report.snapshot = "\(picture.pixelsWide)x\(picture.pixelsHigh)"
         try Snapshotter.save(picture, to: snapshot)
         if let comparison = outputs.comparison(for: scenario.id),
@@ -547,6 +572,11 @@ public struct DemoRefusal: Error, Equatable, Sendable {
           }
         }
       }
+    } catch let error as SnapshotError where Self.waitsOn(error) {
+      // The next signal tries again; the launch's time limit ends the wait.
+      refused = error
+      isCapturing = false
+      return
     } catch {
       finish(.failed(Self.sentence(scenario.id, .capture("\(error)"))))
       return

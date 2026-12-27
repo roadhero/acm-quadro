@@ -16,14 +16,13 @@ struct FirstWriteNoticeSheet: View {
     facts.listedDevices > 1 ? FailureCopy.name(of: facts) : nil
   }
 
-  /// Whether the notice stands for a write that changes the lighting: the
-  /// write of the review it is in front of, on the device as last read.
-  /// The line on the lighting is shown then, and only then.
+  /// Whether the notice stands for a write that changes the lighting, as
+  /// its route says: found when the notice was put up, for the write of
+  /// the review it is in front of. The line on the lighting is shown
+  /// then, and only then, and the notice is accepted for what it said.
   @MainActor static func standsForLighting(_ sheet: SheetRoute?, in root: AppRoot) -> Bool {
-    guard case .firstWriteNotice(let serial, let kind) = sheet,
-      let device = root.model.device(serial: serial)
-    else { return false }
-    return root.flows.changesLighting(kind, on: device)
+    guard case .firstWriteNotice(_, _, let lighting) = sheet else { return false }
+    return lighting
   }
 
   var body: some View {

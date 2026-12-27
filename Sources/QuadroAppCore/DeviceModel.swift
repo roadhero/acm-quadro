@@ -183,6 +183,10 @@ public enum DraftOnGoingBack: Equatable, Sendable {
   /// The draft's changes stay, and a restore on record that the draft is
   /// not the backup of is over: one whose backup cannot be found.
   case keptRestoreOnRecordAbandoned
+  /// The draft is the backup of a restore that did not finish, with edits
+  /// made since: the restore is given up, and what the draft holds stays
+  /// as changes against the restored device.
+  case keptRestoreAbandoned
 
   /// Whether the draft follows the device afterwards, with no change left.
   public var clearsDraft: Bool { self == .restoreAbandoned || self == .editsDiscarded }
@@ -1000,11 +1004,12 @@ public struct UnfinishedRestore: Equatable, Sendable {
   /// After a failed restore the draft is the backup that was to be
   /// restored, so that writing again finishes it. Not edited since, it is
   /// cleared with the restore (`.restoreAbandoned`). Edited since, the
-  /// edits are kept, but for a restore of another unit's backup that nobody
-  /// answered the question about (`.editsDiscarded`): the draft is then
-  /// that unit's settings with edits, and with the restore gone nothing
-  /// would ask before its next write. The question counts as answered when
-  /// the record says so, or when `answered` names that backup.
+  /// edits are kept and the restore ends all the same
+  /// (`.keptRestoreAbandoned`), but for a restore of another unit's backup
+  /// that nobody answered the question about (`.editsDiscarded`): the draft
+  /// is then that unit's settings with edits, and with the restore gone
+  /// nothing would ask before its next write. The question counts as
+  /// answered when the record says so, or when `answered` names that backup.
   ///
   /// A restore on record that this model has not taken up, as one whose
   /// backup cannot be found, ends too, and the draft is not its backup
@@ -1018,7 +1023,17 @@ public struct UnfinishedRestore: Equatable, Sendable {
     if restored.serial != id, !confirmedOnRecord(restored), answered != restored.id {
       return .editsDiscarded
     }
-    return .kept
+    return .keptRestoreAbandoned
+  }
+
+  /// The write that failed was the draft's, and going back to the backup
+  /// from before it leaves what that write sent as changes of the draft.
+  /// So also where the device took the settings and the draft, equal to
+  /// it, shows no change now. `false` after a failed restore, with nothing
+  /// failed, and for a write that sent what the backup holds.
+  public var failedWritesSettingsStayOnGoingBack: Bool {
+    guard failedJob == .draft, let backup = automaticBackup else { return false }
+    return draft.content != Self.content(of: backup)
   }
 
   // MARK: - Private: reading

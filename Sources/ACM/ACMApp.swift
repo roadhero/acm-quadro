@@ -77,11 +77,16 @@ import SwiftUI
     // that are not renewed for a few of those are not shown as current.
     // The demo device sends one only when something changes.
     if isHardware { environment.readingsStaleAfter = AppEnvironment.defaultReadingsStaleAfter }
+    var ui = UIEnvironment.live(
+      directories: directories, isSimulated: marksDemo, exchangeLog: exchangeLog,
+      isHardware: isHardware)
+    // The window on the demo device offers to open the app on real
+    // devices, where there is a bundle to open. Nothing else is given the
+    // means: not a staged frame, and not a launch on hardware.
+    if marksDemo { ui.openOnHardware = HardwareRelaunch.opener }
     let root = AppRoot(
       model: AppModel(provider: provider, environment: environment),
-      environment: .live(
-        directories: directories, isSimulated: marksDemo, exchangeLog: exchangeLog,
-        isHardware: isHardware))
+      environment: ui)
     // Quitting waits for a write, but not for one that has outlasted
     // every deadline of the session it runs in.
     root.flows.writeTimeLimit = FlowController.writeTimeLimit(in: environment)

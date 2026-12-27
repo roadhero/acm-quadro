@@ -1,7 +1,14 @@
-import Foundation
+import SwiftUI
 
 /// How often the strip preview draws, and whether it moves by itself.
 enum PreviewPace {
+  /// Whether anything of the preview's window can be seen: not while the
+  /// scene is in the background, while the window is in the Dock, or while
+  /// nothing of it shows (covered whole, or on another Space).
+  static func windowShows(scenePhase: ScenePhase, isOccluded: Bool, isMiniaturised: Bool) -> Bool {
+    scenePhase != .background && !isOccluded && !isMiniaturised
+  }
+
   /// Frames a second: none while paused, while the window is hidden or
   /// while another page shows; half the usual in Low Power Mode.
   static func framesASecond(

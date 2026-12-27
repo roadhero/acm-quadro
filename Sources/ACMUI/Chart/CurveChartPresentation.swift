@@ -155,10 +155,13 @@ struct CurveChartPresentation: Equatable, Sendable {
 
   struct Tick: Equatable, Sendable {
     var text: String
-    /// A word that stands on the line above: the "may" of "may stop",
+    /// A word that stands on the line above: the "under" of "under 1",
     /// which has no room beside it.
     var above: String?
     var isStop = false
+    /// The text has no room beside the plot: it ends where that room ends
+    /// and stands over its grid line, reaching into the plot.
+    var isWide = false
   }
 
   /// The label about stopping, and its bottom-left corner in the plot.
@@ -270,9 +273,10 @@ struct CurveChartPresentation: Equatable, Sendable {
     case .stop:
       // That the fan stops at 0 % is said as a fact only of a fan whose
       // maximum power is 0 %; of any other the axis reads "may stop".
-      return Tick(
-        text: CurveChartCopy.stopTick, above: doesNotRun ? nil : CurveChartCopy.stopTickDoubt,
-        isStop: true)
+      // "may stop" is one line, wider than the room beside the plot.
+      return doesNotRun
+        ? Tick(text: CurveChartCopy.stopTick, isStop: true)
+        : Tick(text: CurveChartCopy.mayStop, isStop: true, isWide: true)
     case .unknown:
       return Tick(text: ReadingsModel.noValue)
     }

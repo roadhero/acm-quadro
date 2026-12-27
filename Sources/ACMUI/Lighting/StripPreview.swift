@@ -20,6 +20,9 @@ struct StripPreview: View {
   /// does not jump from frame to frame.
   @State private var seed: UInt64 = 0
   @State private var hasAppeared = false
+  /// What can be seen of the window: no frame is drawn for one in the
+  /// Dock or one that is covered whole.
+  @State private var sight = WindowSight()
   /// Reduce Motion holds the preview still until Play. The window keeps
   /// the hold beside what was chosen with Play and Pause, so that the
   /// menu's item lets go of it too.
@@ -53,6 +56,7 @@ struct StripPreview: View {
         }
         .frame(height: Metrics.stripPreviewCard)
       }
+      .background { WindowSightReader { sight = $0 } }
       .onAppear { appear() }
       .onChange(of: play.isPlaying) { _, isPlaying in follow(isPlaying) }
       .onChange(of: settings.reduceMotion) { _, isOn in
@@ -86,7 +90,9 @@ struct StripPreview: View {
   private func timeline(_ lighting: Lighting, axis: LEDAxis) -> some View {
     let interval = PreviewPace.interval(
       isPlaying: play.isPlaying && !lighting.strip.isOff,
-      windowIsVisible: scenePhase != .background, pageShows: true,
+      windowIsVisible: PreviewPace.windowShows(
+        scenePhase: scenePhase, isOccluded: sight.isOccluded,
+        isMiniaturised: sight.isMiniaturised), pageShows: true,
       lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
     return TimelineView(.animation(minimumInterval: interval ?? 1, paused: interval == nil)) { _ in
       strip(lighting, axis: axis, at: moment.time(at: root.environment.uptime()))

@@ -188,7 +188,7 @@ public struct RootView: View {
       ReviewSheet(serial: serial, kind: kind)
     case .writing(let serial, let plan):
       WriteSheet(serial: serial, plan: plan)
-    case .firstWriteNotice(let serial, _):
+    case .firstWriteNotice(let serial, _, _):
       FirstWriteNoticeSheet(serial: serial)
     case .savePreset, .renamePreset, .deletePreset:
       if let route = root.window.sheet { PresetSheets(route: route) }

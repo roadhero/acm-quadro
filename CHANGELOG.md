@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.2.1 - 2026-12-27
+
+The app can be opened on a QUADRO from its own window, without a terminal, and the notice before the first write is asked for each QUADRO. Lighting is still not confirmed: no lighting setting has been written to an LED strip, and every lighting setting is marked "Not yet confirmed". "Open on Hardware…" and "Open Read-Only…" were built and tried on the simulated demo device. This release is source only: build the app with the steps in the README.
+
+Added:
+
+- "Open on Hardware…" and "Open Read-Only…" beside the demo banner, and in the empty window, of the bundled app on the demo device. Each asks first, then opens the app again on real hardware and closes the demo window once it has opened; changes made on the demo device are not carried over. If the app does not open, the demo window stays and says so. The flags on the command line work as before.
+- The Help menu has one item, "ACM Help", which opens this repository's README in the browser.
+
+Changed:
+
+- The first session of the app on a QUADRO no longer has to be read-only: the notice before the first write to it is the gate.
+- The notice before the first write is asked once for each QUADRO, and again when that QUADRO runs a firmware it was not accepted on. Until now it was asked once for a firmware version, whichever QUADRO. The notice before the first write that changes the lighting follows the same rule. After the update each QUADRO is asked once more. Version 0.2.0 does not read the new record of this (`first-write-notice.json`): started again after this version, it shows the notice again, once in each run, and leaves the record as it is; 0.1.2 and earlier replace it with their own.
+- A number field takes a number with one leading plus: "+5" is entered as 5.
+- While a zone is dragged whole, its caption names an end only where the zone cannot go farther, and a zone that covers the whole strip shows its count.
+- "may stop" on the fan-power axis is one line, clear of the degrees under the plot.
+- The strip preview draws no frames while its window is in the Dock or covered whole.
+
+Fixed:
+
+- A line in a page's row that answers a button of an alert about another device leads with that device's name.
+- One reconnection is asked about once, also when a read fails and is answered again in between.
+- The review of "Restore Backup…" after a restore that did not finish and whose settings were edited since says that the restore is abandoned, as well as that the changes are kept. It no longer says "Unwritten changes are kept." where it lists no change.
+- A file of the same QUADRO and second as a backup in the list, with another firmware number, other settings or other names, was refused as "Not imported again: this backup is already in the list.", and the old backup was selected as if it were the file. It is now refused as what it is, "Not imported: another backup of this QUADRO from the same second is in the list.", and the selection stays where it was.
+
+Known limits:
+
+- Lighting has not been tested on an LED strip. Every lighting setting is marked "Not yet confirmed".
+- Tested on hardware remains what the README lists; nothing new was written on hardware for this version.
+
 ## 0.2.0 - 2026-12-15
 
 Lighting for the LED strip of a QUADRO that runs on its own. It has been tried on the simulated demo device only: no lighting setting has been written to an LED strip, and every lighting setting is marked "Not yet confirmed". This release is source only: build the app with the steps in the README.

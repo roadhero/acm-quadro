@@ -41,14 +41,13 @@ enum CurveChartCopy {
     doesNotRun ? willNotRun : mayStop
   }
 
-  /// What the fan-power axis reads at a stop, and the word above it while
-  /// the stop is not a fact: together "may stop".
+  /// What the fan-power axis reads at a stop that is a fact; while it is
+  /// not one, the axis reads `mayStop`.
   static let stopTick = "stop"
   /// A power above 0 % that would be shown as 0: "under 1", as the
   /// sentences say "under 1 %".
   static let underOneTick = "1"
   static let underOneTickAbove = "under"
-  static let stopTickDoubt = "may"
 
   static func latchNote(startup: Int, fan: Int, locale: Locale) -> String {
     let passes = Wording(locale: locale).value(startup, of: .fan(fan, .startupTemperature))

@@ -141,7 +141,10 @@ public enum CurveMath {
   ///
   /// Rounding: the interpolated value is rounded to the nearest integer,
   /// an exact half upwards, as `SimulatedQuadro` does. Where two points
-  /// share a temperature the later one counts. An empty curve gives 0.
+  /// share a temperature the later one counts at that temperature and
+  /// above it; but where the curve's first points share one, the first
+  /// point's output is returned at exactly that temperature, and the
+  /// later one's only above it. An empty curve gives 0.
   public static func output(of curve: Curve, at temperature: Int) -> Int {
     let points = zip(curve.temperatures, curve.outputs).map { (temperature: $0, output: $1) }
     guard let first = points.first, let last = points.last else { return 0 }

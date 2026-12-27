@@ -355,7 +355,7 @@ extension SheetRoute {
   fileprivate var serial: String? {
     switch self {
     case .review(let serial, _), .writing(let serial, _), .savePreset(let serial, _),
-      .firstWriteNotice(let serial, _), .saveLightPreset(let serial):
+      .firstWriteNotice(let serial, _, _), .saveLightPreset(let serial):
       serial
     case .renamePreset, .deletePreset, .renameLightPreset, .deleteLightPreset: nil
     }
@@ -373,7 +373,9 @@ extension AlertRoute {
     case .crossUnit(let confirmation): confirmation.targetSerial
     // One about a try that sent nothing names its device, if at all, in a
     // payload only the flows read: they take it out (`devicesChanged`).
-    case .backupFailed, .nothingSent, .deleteBackup, .quit: nil
+    case .backupFailed, .nothingSent, .deleteBackup, .quit, .openOnHardware,
+      .notOpenedOnHardware:
+      nil
     }
   }
 }

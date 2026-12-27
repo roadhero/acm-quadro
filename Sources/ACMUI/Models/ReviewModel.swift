@@ -122,6 +122,8 @@ public struct ReviewModel: Equatable, Sendable {
   }
 
   static let restoreIsAbandoned = "The restore that was not finished is abandoned."
+  static let failedWritesSettingsStay =
+    "The settings of the failed write stay as unwritten changes."
 
   /// "1 unwritten change", "3 unwritten changes".
   static func unwrittenChanges(_ count: Int) -> String {
@@ -334,12 +336,20 @@ public struct ReviewModel: Equatable, Sendable {
       case (.editsDiscarded, false):
         // Edits that are not shown as changes: nothing to say of changes.
         break
-      case (.keptRestoreOnRecordAbandoned, true):
+      case (.keptRestoreOnRecordAbandoned, true), (.keptRestoreAbandoned, true):
         sentences += [restoreIsAbandoned, "Unwritten changes are kept."]
-      case (.keptRestoreOnRecordAbandoned, false):
+      case (.keptRestoreOnRecordAbandoned, false), (.keptRestoreAbandoned, false):
         sentences.append(restoreIsAbandoned)
-      case (.kept, _):
+      case (.kept, true):
         sentences.append("Unwritten changes are kept.")
+      case (.kept, false):
+        // No change is shown: nothing to say of changes that are.
+        break
+      }
+      // The device took what the failed write sent, so none of it shows as
+      // a change now; back on the backup, all of it is one again.
+      if facts.changeCount == 0, facts.failedWritesSettingsStayOnGoingBack {
+        sentences.append(failedWritesSettingsStay)
       }
     }
     // A draft sent in two passes takes a backup before each; a restore takes one.

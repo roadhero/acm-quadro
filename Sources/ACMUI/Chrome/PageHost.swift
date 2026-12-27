@@ -34,6 +34,9 @@ struct PageHostModel: Equatable {
   /// That the devices are simulated, above everything the window can show
   /// below its header; `nil` on hardware.
   var demoBanner: String? = nil
+  /// Whether that banner, and the empty window under it, offer to open
+  /// the app on real devices (`UIEnvironment.offersHardware`).
+  var offersHardware = false
   /// While a serial is listed more than once: which, and what the app
   /// does about it (`WayOutCopy.repeatedSerial`).
   var repeatedSerialBanner: String? = nil
@@ -54,15 +57,23 @@ struct PageHostModel: Equatable {
   /// `hasContent` is whether its draft holds settings and `isLocked`
   /// whether that draft takes no edits. `isSimulated` is the launch's
   /// (`UIEnvironment.isSimulated`), and `isReadOnly` whether the app was
-  /// started read-only (`AppModel.isReadOnly`).
+  /// started read-only (`AppModel.isReadOnly`). `offersHardware` is the
+  /// launch's too, and counts only on a simulated one.
   static func make(
     page: Page?, device: DeviceFacts?, hasContent: Bool, isLocked: Bool, isSimulated: Bool = false,
     isReadOnly: Bool = false, repeatedSerials: [String] = [], locale: Locale = .autoupdatingCurrent,
-    timeZone: TimeZone = .autoupdatingCurrent
+    timeZone: TimeZone = .autoupdatingCurrent, offersHardware: Bool = false
   ) -> PageHostModel {
     var model = content(
       page: page, device: device, hasContent: hasContent, isLocked: isLocked, locale: locale,
       timeZone: timeZone)
+    model.offersHardware = isSimulated && offersHardware
+    // With no device at all, the empty window offers it as well.
+    if model.offersHardware, model.content == .empty(.connect) {
+      var connect = EmptyStateModel.connect
+      connect.offersHardware = true
+      model.content = .empty(connect)
+    }
     // Whatever stands below it: a page, a device being read, one that could
     // not be read, or no device at all.
     model.demoBanner = isSimulated ? DemoCopy.banner : nil
@@ -121,7 +132,8 @@ struct PageHostModel: Equatable {
     switch action {
     case .writeAgain: "Write Again…"
     case .restoreAutomaticBackup: "Restore Backup…"
-    case .dismiss, .reviewChanges, .showBackupFolder, .continueToReview, .deleteBackup, .quit:
+    case .dismiss, .reviewChanges, .showBackupFolder, .continueToReview, .deleteBackup, .quit,
+      .openOnHardware:
       nil
     }
   }
@@ -151,7 +163,7 @@ struct PageHost: View {
       isLocked: device?.draft.isLocked ?? false, isSimulated: root.environment.isSimulated,
       isReadOnly: root.model.isReadOnly,
       repeatedSerials: root.model.serialsListedMoreThanOnce, locale: locale,
-      timeZone: root.environment.timeZone)
+      timeZone: root.environment.timeZone, offersHardware: root.environment.offersHardware)
     switch model.content {
     case .empty(let empty):
       VStack(spacing: 0) {
@@ -164,9 +176,11 @@ struct PageHost: View {
           }
           .padding(.horizontal, Metrics.pagePadding)
         }
-        EmptyState(model: empty) {
+        EmptyState(model: empty, isHardwareOfferPaused: !root.flows.canOpenOnHardware) {
           guard let device else { return }
           Task { await device.reload() }
+        } openOnHardware: { readOnly in
+          root.flows.requestOpenOnHardware(readOnly: readOnly)
         }
       }
     case .page(let page):
@@ -213,7 +227,22 @@ struct PageHost: View {
   /// dismisses the banners.
   @ViewBuilder private func deviceRows(_ model: PageHostModel, device: DeviceModel?) -> some View {
     if let demo = model.demoBanner {
-      Banner(tone: .neutral, text: demo)
+      Banner(tone: .neutral, text: demo) {
+        if model.offersHardware {
+          // Each asks first, in an alert. Neither is taken under a sheet
+          // or a write, where this app could not quit once the other is
+          // open.
+          Group {
+            SmallButton(label: DemoCopy.openOnHardware) {
+              root.flows.requestOpenOnHardware(readOnly: false)
+            }
+            SmallButton(label: DemoCopy.openReadOnly) {
+              root.flows.requestOpenOnHardware(readOnly: true)
+            }
+          }
+          .disabled(!root.flows.canOpenOnHardware)
+        }
+      }
     }
     if let readOnly = model.readOnlyBanner {
       Banner(tone: .neutral, text: readOnly)

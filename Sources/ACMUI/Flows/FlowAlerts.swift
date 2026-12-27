@@ -119,8 +119,9 @@ public struct FlowAlerts: ViewModifier {
   /// way out, and not what to do after something happened.
   nonisolated static func isQuestion(_ route: AlertRoute) -> Bool {
     switch route {
-    case .crossUnit, .deleteBackup, .quit: true
-    case .verifyFailed, .disconnected, .writeFailed, .reconnected, .backupFailed, .nothingSent:
+    case .crossUnit, .deleteBackup, .quit, .openOnHardware: true
+    case .verifyFailed, .disconnected, .writeFailed, .reconnected, .backupFailed, .nothingSent,
+      .notOpenedOnHardware:
       false
     }
   }
@@ -156,7 +157,9 @@ public struct FlowAlerts: ViewModifier {
   nonisolated static func symbol(for route: AlertRoute) -> String {
     switch route {
     case .verifyFailed, .writeFailed, .backupFailed, .nothingSent: Symbols.blocked
-    case .disconnected, .reconnected, .crossUnit, .deleteBackup, .quit: Symbols.warning
+    case .disconnected, .reconnected, .crossUnit, .deleteBackup, .quit, .openOnHardware,
+      .notOpenedOnHardware:
+      Symbols.warning
     }
   }
 

@@ -33,8 +33,8 @@ public struct LaunchOptions: Equatable, Sendable {
     self.checkDemo = checkDemo
   }
 
-  private static let hardwareFlag = "--hardware"
-  private static let readOnlyHardwareFlag = "--hardware-read-only"
+  static let hardwareFlag = "--hardware"
+  static let readOnlyHardwareFlag = "--hardware-read-only"
   /// The pauses of a write, in milliseconds, for a session on real
   /// hardware that measures them.
   static let settleFlag = "--settle-ms"

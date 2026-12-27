@@ -193,6 +193,8 @@ struct BackupAvailability: Equatable {
       because("Not imported", reason)
     case .alreadyImported:
       "Not imported again: this backup is already in the list."
+    case .sameSecond:
+      "Not imported: another backup of this QUADRO from the same second is in the list."
     }
   }
 

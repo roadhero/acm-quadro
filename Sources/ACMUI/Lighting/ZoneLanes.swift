@@ -205,7 +205,7 @@ struct ZoneLanes: View {
   }
 
   /// Under the bar while it is dragged: its LEDs, and how many or which
-  /// end of the strip it stands at. It begins with the bar, and ends with
+  /// end it is stopped by. It begins with the bar, and ends with
   /// it where it would run past the axis.
   private func dragCaption(_ range: ZoneRange) -> some View {
     let leading = layout.x(ofLeadingEdge: range.first)
@@ -230,15 +230,25 @@ struct ZoneLanes: View {
       .accessibilityHidden(true)
   }
 
-  /// "LEDs 16–40 · 25 LEDs". A zone that is moved whole and stands at an
-  /// end of the strip, as "LEDs on the strip" has it, says which end in
-  /// place of the count: "LEDs 36–60 · at the last LED". While a handle is
-  /// dragged the count is what changes, and is always said.
+  /// "LEDs 16–40 · 25 LEDs". A zone that is moved whole and cannot be
+  /// moved farther says which end stops it, in place of the count: LED 1,
+  /// "LEDs 1–25 · at the first LED", or the last LED a zone can reach,
+  /// "LEDs 66–90 · at the last LED". The end of a shorter strip, as "LEDs
+  /// on the strip" has it, stops no zone and is not named; the LED that
+  /// does stop the zone is then not the strip's last, and is said by its
+  /// number: "LEDs 66–90 · at LED 90, the last a zone can reach". A zone
+  /// over the whole strip is at both of its ends and says its count. While
+  /// a handle is dragged the count is what changes, and is always said.
   nonisolated static func dragCaption(
     _ range: ZoneRange, moving grip: RangeGrip, onTheStrip count: Int
   ) -> String {
+    let coversTheStrip = range.first == 1 && range.last >= count
     let end: LightingCopy.LaneEnd? =
-      grip != .zone ? nil : range.first == 1 ? .first : range.last == count ? .last : nil
+      grip != .zone || coversTheStrip
+      ? nil
+      : range.first == 1
+        ? .first
+        : range.last != ZoneRange.limit ? nil : count < ZoneRange.limit ? .farthest : .last
     return LightingCopy.lane(first: range.first, last: range.last, at: end)
   }
 
